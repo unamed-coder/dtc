@@ -67,23 +67,32 @@ HIGHLIGHT_CSS_PATH = Path(__file__).resolve().parent / "plugins" / "highlight.cs
 #: 该包是 UMD，会把 hljs 挂成全局变量，正合 defer + 普通 script 的用法。
 HIGHLIGHT_JS = f"{_CDN}/@highlightjs/cdn-assets@{HIGHLIGHT_VERSION}/highlight.min.js"
 
-#: 内置可选主题。名字即样式表文件名（不含 .css），--highlight 按名字取。
-#: 每个地址都实测过可达（HTTP 200）；**不要凭印象往这里加名字**——
-#: dracula 这个常见主题在 11.x 的 styles/ 下并不存在（404），
-#: one-dark-pro / solarized-* / catppuccin-* 同理。
+#: 可选高亮主题的白名单。名字即 cdnjs 上 styles/ 下的文件名（不含 .css）。
+#:
+#: 这张表是**权威清单**，不是提示用的建议列表：config 层拿它校验
+#: md2html.toml 里的 highlight 值，不在表内直接报错退出 2。
+#:
+#: 为什么必须校验：拼错的主题名会被原样拼成 URL，cdnjs 返回 404，页面
+#: 拿到空样式表——代码块不报错、不抛异常，只是安静地没有颜色。产物
+#: 其他部分完全正常，这种"半对的产物"最难发现。在开写之前拦下只要
+#: 一行配置改动，等到浏览器里才发现要重新走一遍完整流程。
+#:
+#: **不要凭印象往这里加名字**。曾按记忆写过 dracula，它在 11.x 的
+#: styles/ 下并不存在（404）；one-dark-pro / solarized-* / catppuccin-*
+#: 同理。新增条目必须先实测地址可达（见 tests 里那条 network 用例）。
 HIGHLIGHT_THEMES: tuple[str, ...] = (
-    "github-dark",
-    "github",
-    "github-dark-dimmed",
+    "agate",
     "atom-one-dark",
     "atom-one-light",
+    "github",
+    "github-dark",
+    "github-dark-dimmed",
     "monokai",
-    "vs2015",
-    "tokyo-night-dark",
-    "tokyo-night-light",
     "nord",
     "obsidian",
-    "agate",
+    "tokyo-night-dark",
+    "tokyo-night-light",
+    "vs2015",
 )
 
 #: 默认主题。必须与 core.DEFAULT_THEME 一致。
@@ -91,10 +100,24 @@ DEFAULT_HIGHLIGHT_THEME = "github-dark"
 
 
 def highlight_theme_url(theme: str) -> str:
-    """拼出主题样式表地址。未登记的名字也照拼——hljs 主题按文件名取，
-    用户可能要用更新版本里新增的主题；拼错最多是 404（页面变成无配色的
-    纯文本代码块），由其后的降级策略兜住，不会拖垮整篇文档。"""
+    """拼出主题样式表地址。调用方应保证 theme 已通过 is_known_highlight_theme()
+    校验（config 层负责）；这里不再兜底，拼不出来属于上游的 bug。"""
     return f"{_CDN}/@highlightjs/cdn-assets@{HIGHLIGHT_VERSION}/styles/{theme}.min.css"
+
+
+def is_known_highlight_theme(theme: str) -> bool:
+    """主题名是否在白名单内。大小写不敏感——配置里写 GitHub-Dark 不该失败。"""
+    folded = theme.strip().lower()
+    return any(name == folded for name in HIGHLIGHT_THEMES)
+
+
+def normalize_highlight_theme(theme: str) -> str:
+    """把主题名归一到白名单里的规范拼写，未登记的原样返回。"""
+    folded = theme.strip().lower()
+    for name in HIGHLIGHT_THEMES:
+        if name == folded:
+            return name
+    return theme.strip()
 
 
 def katex_head() -> str:
@@ -241,8 +264,6 @@ def highlight_head(theme: str | None = DEFAULT_HIGHLIGHT_THEME) -> str:
         log.debug("语法高亮关闭：只注入代码基线排版，不加载 highlight.js")
         return f"<style>\n{base}\n</style>\n"
     url = highlight_theme_url(theme)
-    if theme not in HIGHLIGHT_THEMES:
-        log.debug("高亮主题 %r 不在内置清单内，仍按该名字取 CDN 样式表", theme)
     return (
         f"<style>\n{base}\n</style>\n"
         f'<link rel="stylesheet" href="{url}">\n'

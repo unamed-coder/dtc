@@ -203,3 +203,46 @@ def test_example_config_in_repo_is_valid(tmp_path: Path):
         pytest.skip("示例配置未提供")
     cfg = load_config(sample)
     assert cfg.output.is_absolute()
+
+
+@pytest.mark.parametrize("value", ["github-dark", "GitHub-Dark", "GITHUB-DARK", " monokai "])
+def test_known_highlight_theme_is_normalized(tmp_path: Path, value: str):
+    """白名单内的主题名接受任意大小写，但归一到规范拼写。
+
+    归一很重要：产物里的 CDN URL 会带上配置里写的原始串，
+    混写 GitHub-Dark 会让 URL 大小写不一，虽然 cdnjs 通常不敏感，
+    但排查时"配置写的"和"页面请求的"对不上会白耗时间。
+    """
+    path = _write(tmp_path, f"highlight = {value!r}\n")
+    cfg = load_config(path)
+    assert cfg.highlight == "github-dark" if "github" in value.lower() else cfg.highlight == "monokai"
+
+
+# 注意空串不在此列："" 按设计等价于关闭高亮（见 test_highlight_off_spellings），
+# 不是"未知主题"。这个边界是有意的——配置里留空就该得到无高亮的干净页面。
+@pytest.mark.parametrize("value", ["dracula", "one-dark-pro", "solarized-dark", "catppuccin-mocha"])
+def test_unknown_highlight_theme_is_rejected(tmp_path: Path, value: str):
+    """未知主题必须报错，不能留到浏览器里变 404。
+
+    dracula 是重点：它是最常被写错的一个——名字听起来必然存在，
+    但 @highlightjs/cdn-assets@11 的 styles/ 下没有这个文件。
+    拼错时页面不报错、不抛异常，只是代码块安静地没有颜色，
+    而产物其他部分完全正常，这种"半对的产物"最难发现。
+    """
+    path = _write(tmp_path, f"highlight = {value!r}\n")
+    with pytest.raises(ConfigError) as exc:
+        load_config(path)
+    msg = str(exc.value)
+    assert "未知主题" in msg
+    assert "github-dark" in msg, "报错里要给出可用主题清单"
+    assert 'highlight = "none"' in msg, "报错里要说明怎么关闭高亮"
+
+
+def test_every_listed_theme_has_a_url(tmp_path: Path):
+    """白名单里每个都能拼出 URL——防有人改了表却漏改拼装函数。"""
+    from md2html.assets import HIGHLIGHT_THEMES, highlight_theme_url
+
+    for name in HIGHLIGHT_THEMES:
+        url = highlight_theme_url(name)
+        assert name in url
+        assert url.endswith(".min.css")

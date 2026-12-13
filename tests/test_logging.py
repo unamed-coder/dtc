@@ -41,6 +41,29 @@ def _isolate_log_dir(tmp_path, monkeypatch):
     reset_cli_logging()
 
 
+@pytest.fixture(autouse=True)
+def sample_dir(tmp_path, monkeypatch):
+    """把 examples/ 复制一份到临时目录，让用例构建副本而不是仓库原件。
+
+    为什么必须复制：本模块多个用例直接 build 仓库里的 examples/，而该
+    目录**故意不放** md2html.toml（要测的是"没配置时走默认值"这条路径），
+    于是输出落到默认的 examples/dist/——真实写进仓库。它被 .gitignore
+    的 dist/ 规则遮住，git status 看着干净，所以很容易以为"已经隔离了"。
+
+    隔离判据不是"git status 干净"，而是"跑完测试后仓库里没有新增文件"。
+
+    复制而不是改写 SAMPLE_DIR 常量：常量仍指向真实目录，供只读用例
+    （读 sample.md 源码）使用；构建类用例改用本 fixture 的返回值。
+    """
+    import shutil
+
+    dest = tmp_path / "notes"
+    shutil.copytree(REPO / "examples", dest)
+    # 配置查找上限钉在本用例目录，避免向上命中仓库根那份 md2html.toml
+    monkeypatch.setenv("MD2HTML_TEST_CEILING", str(tmp_path))
+    return str(dest)
+
+
 def _body(tmp_path):
     return (tmp_path / "logs" / mlog.LOG_FILENAME).read_text(encoding="utf-8")
 
@@ -77,8 +100,8 @@ def test_library_logger_has_only_null_handler_by_default():
     log.debug("库侧静默")
 
 
-def test_default_level_warning_on_console(tmp_path):
-    r = runner.invoke(app, ["build", SAMPLE_DIR])
+def test_default_level_warning_on_console(tmp_path, sample_dir):
+    r = runner.invoke(app, ["build", sample_dir])
     assert r.exit_code == 0, r.stderr
     assert "log: " in r.stderr
     assert not [m for m in _lines(r.stderr) if m["level"] == "DEBUG"]
@@ -91,8 +114,8 @@ def test_default_level_warning_on_console(tmp_path):
     assert debug, "文件里恒为 DEBUG，至少应有启动记录"
 
 
-def test_verbose_info(tmp_path):
-    r = runner.invoke(app, ["-v", "build", SAMPLE_DIR])
+def test_verbose_info(tmp_path, sample_dir):
+    r = runner.invoke(app, ["-v", "build", sample_dir])
     assert r.exit_code == 0, r.stderr
     levels = {m["level"] for m in _lines(r.stderr)}
     assert "INFO" in levels
@@ -100,8 +123,8 @@ def test_verbose_info(tmp_path):
     assert any("转换完成" in m["msg"] for m in _lines(r.stderr)), r.stderr
 
 
-def test_verbose_verbose_debug_from_core(tmp_path):
-    r = runner.invoke(app, ["-vv", "build", SAMPLE_DIR])
+def test_verbose_verbose_debug_from_core(tmp_path, sample_dir):
+    r = runner.invoke(app, ["-vv", "build", sample_dir])
     assert r.exit_code == 0, r.stderr
     names = {m["name"] for m in _lines(r.stderr)}
     assert any(n.endswith(".core") for n in names), f"核心模块的 DEBUG 必须出现: {names}"
@@ -123,14 +146,14 @@ def test_quiet_equals_error_level(tmp_path):
     assert "log: " not in r.stderr, "-q 时不要吱声"
 
 
-def test_quiet_and_verbose_are_mutually_exclusive(tmp_path):
+def test_quiet_and_verbose_are_mutually_exclusive(tmp_path, sample_dir):
     for args in (["-q", "-v"], ["-vv", "-q"]):
-        r = runner.invoke(app, args + ["build", SAMPLE_DIR])
+        r = runner.invoke(app, args + ["build", sample_dir])
         assert r.exit_code != 0
         assert "不能同时使用" in r.output + r.stderr
 
 
-def test_logs_go_to_stderr_not_stdout(tmp_path):
+def test_logs_go_to_stderr_not_stdout(tmp_path, sample_dir):
     """真实 CLI：成功摘要走 stdout、日志走 stderr，二者不混。
 
     CliRunner 会把 stderr 并进 stdout，所以这里用 subprocess 跑真实命令。
@@ -142,7 +165,7 @@ def test_logs_go_to_stderr_not_stdout(tmp_path):
     import sys
     env = dict(os.environ, **{mlog.LOG_DIR_ENV: str(tmp_path / "sub")})
     out = subprocess.run(
-        [sys.executable, "-m", "md2html", "-vv", "build", SAMPLE_DIR],
+        [sys.executable, "-m", "md2html", "-vv", "build", sample_dir],
         capture_output=True, text=True,
         cwd=str(REPO), env=env,
     )
@@ -222,3 +245,34 @@ def test_library_call_without_cli_does_not_raise(tmp_path, caplog):
     html = core.convert(text)
     assert "<!DOCTYPE html>" in html
     assert logging.getLogger().handlers == before
+
+
+def test_build_does_not_write_into_repository(tmp_path, sample_dir):
+    """跑 build 不得在仓库里留下任何新文件——污染防回归哨兵。
+
+    来历：本模块曾有 5 个用例直接 build 仓库里的 examples/，而该目录
+    **故意不放** md2html.toml（要测的是"没配置时走默认值"），于是输出
+    落到默认的 examples/dist/。它被 .gitignore 的 dist/ 规则遮住，
+    git status 一直显示干净，污染藏了很久——我上一轮还向用户声称
+    "已清掉、不影响"，其实每次跑测试它都会重新生成。
+
+    为什么不用全仓快照差集：同一模块里其他用例先跑时也会建出
+    examples/dist，快照的 before 就已经含它，差集为空 → 哨兵假绿
+    （我实测踩到过这个坑）。所以这里只盯这一条已知会漏的路径，
+    并在开头先铲掉它，保证测的是"本次调用"而不是"历史遗留"。
+    """
+    import shutil
+
+    leaked_path = REPO / "examples" / "dist"
+    if leaked_path.exists():
+        shutil.rmtree(leaked_path)
+
+    r = runner.invoke(app, ["-vv", "build", sample_dir])
+    assert r.exit_code == 0, r.stderr
+
+    assert not leaked_path.exists(), (
+        f"测试把产物写进了仓库：{leaked_path.relative_to(REPO)}"
+        "（被 .gitignore 遮住，git status 看不出来）"
+    )
+    # 构建副本目录是允许的：它在 tmp_path 里
+    assert (Path(sample_dir) / "dist" / "sample.html").exists()

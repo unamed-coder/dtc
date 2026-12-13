@@ -17,6 +17,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, get_type_hints
 
+from .assets import (
+    HIGHLIGHT_THEMES,
+    is_known_highlight_theme,
+    normalize_highlight_theme,
+)
 from .logging import get_logger
 
 log = get_logger("config")
@@ -156,7 +161,7 @@ def load_config(path: Path | None) -> Config:
         values[key] = value
 
     root = path.resolve().parent
-    highlight = _normalize_highlight(values["highlight"])
+    highlight = _normalize_highlight(values["highlight"], path)
     styles = _normalize_styles(values["styles"], root, path)
 
     return Config(
@@ -217,11 +222,26 @@ def _type_name(value: Any) -> str:
             list: "数组", dict: "表"}.get(type(value), type(value).__name__)
 
 
-def _normalize_highlight(value: str) -> str | None:
-    """highlight 的 none / off / false 表示关闭高亮，与旧 CLI 语义一致。"""
-    if value.strip().lower() in {"none", "off", "false", "no", ""}:
+#: 表示「关闭高亮」的写法。与历史上 --highlight none 的语义保持一致。
+_HIGHLIGHT_OFF = frozenset({"none", "off", "false", "no", ""})
+
+
+def _normalize_highlight(value: str, path: Path) -> str | None:
+    """highlight 取值校验：none/off 表示关闭，其余必须是白名单里的主题名。
+
+    不认识的名字直接报错，不留到浏览器里变 404。大小写不敏感，但会归一
+    到规范拼写，免得产物里的 URL 出现用户写的 GitHub-Dark 这种混写。
+    """
+    raw = value.strip()
+    if raw.lower() in _HIGHLIGHT_OFF:
         return None
-    return value
+    if not is_known_highlight_theme(raw):
+        raise ConfigError(
+            f"{path} 的 highlight 值是未知主题 {value!r}\n"
+            f"  可用主题：{', '.join(HIGHLIGHT_THEMES)}\n"
+            f"  关闭高亮：highlight = \"none\""
+        )
+    return normalize_highlight_theme(raw)
 
 
 def _normalize_styles(value: list, root: Path, path: Path) -> tuple[str, ...]:
