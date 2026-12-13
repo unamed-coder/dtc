@@ -63,3 +63,40 @@ def test_mermaid_esm_is_module_url():
     tail = build_tail()
     assert 'type="module"' in tail
     assert MERMAID_ESM in tail
+
+def test_builtin_theme_name_is_treated_as_plain_path():
+    """回归：--style obsidian 曾是"必然失败的假开关"。
+
+    历史上 BUILTIN_THEMES={"obsidian"} 指向从未创建的 styles/ 目录，
+    命中后只记 WARNING 就跳过，产物没主题而退出码仍是 0，help 还写着
+    它可用。现在"主题名"这一类已删除：不带协议前缀的串一律按本地路径
+    走 <link> 回退分支，与 --style-sheets 语义一致。
+    """
+    base = build_head()
+    head = build_head(styles=("obsidian",))
+    assert 'href="obsidian"' in head, head
+    # 相对基线只多出这一个 <link>，没有被静默吞掉也没有变出别的东西
+    assert head.count("<link") == base.count("<link") + 1
+
+
+def test_builtin_theme_constants_are_gone():
+    """常量被删而非改名：防止有人重新加回一个指向不存在目录的名字表。"""
+    import md2html.assets as a
+    assert not hasattr(a, "BUILTIN_THEMES")
+    assert not hasattr(a, "THEMES_DIR")
+
+
+def test_style_url_and_path_still_work():
+    base = build_head()
+    head = build_head(styles=("https://x.test/a.css", "//cdn.test/b.css"))
+    assert 'href="https://x.test/a.css"' in head
+    assert 'href="//cdn.test/b.css"' in head
+    assert head.count("<link") == base.count("<link") + 2
+
+
+def test_style_local_file_is_inlined(tmp_path):
+    css = tmp_path / "t.css"
+    css.write_text("body{color:rebeccapurple}", encoding="utf-8")
+    head = build_head(styles=(str(css),))
+    assert "rebeccapurple" in head
+    assert f'href="{css}"' not in head

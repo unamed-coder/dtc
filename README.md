@@ -48,7 +48,7 @@ uv run md2html plugins
 | `--escape-html / --keep-html` | 转义输入里的原始 HTML（默认原样保留） |
 | `--hard-wrap` | 单个换行渲染成 `<br>` |
 | `--title <text>` | `--full` 模式下的 `<title>` |
-| `--style <path\|url>` | 附加样式表，可重复；接受路径、URL 或内置主题名 `obsidian` |
+| `--style <path\|url>` | 附加样式表，可重复；接受路径或 URL（本地路径内联，URL 输出 `<link>`），不认主题名 |
 | `--style-sheets <file>` | 外部样式表文件，可重复；内容内联进 `<head>`，排在内置样式之后 |
 
 输入位置参数传 `-` 即从标准输入读取。

@@ -211,7 +211,8 @@ StyleOpt = Annotated[
     typer.Option(
         "--style",
         help="附加样式表路径或 URL，可重复传入；按给定顺序在内置样式之后注入。"
-        "只在 --full 下生效。内置主题可用名字：obsidian。",
+        "只在 --full 下生效。本地路径会被内联进产物，URL 输出 <link>；"
+        "不认主题名，排版样式请直接给 .css 路径或地址。",
     ),
 ]
 

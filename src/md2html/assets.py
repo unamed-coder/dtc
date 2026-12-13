@@ -47,13 +47,17 @@ CALLOUT_CSS_PATH = Path(__file__).resolve().parent / "plugins" / "callout.css"
 #: 代码排版基线。与 callout.css 同样内联；着色用的 hljs 主题来自 CDN。
 HIGHLIGHT_CSS_PATH = Path(__file__).resolve().parent / "plugins" / "highlight.css"
 
-#: 独立样式表目录。与 plugins/ 分开：这里放的是整套文档主题，
-#: 用户也可以把自己的 .css 丢进来按名字引用。
-THEMES_DIR = Path(__file__).resolve().parent / "styles"
-
-#: 随包分发的内置主题。名字即文件名（不含 .css），
-#: --style obsidian 就会内联 styles/obsidian.css。
-BUILTIN_THEMES: frozenset[str] = frozenset({"obsidian"})
+#: 这里**故意没有**"内置主题名"机制。
+#:
+#: 历史上有个 BUILTIN_THEMES={"obsidian"}，指向随包分发的 styles/ 目录——
+#: 那个目录从来没被创建过，于是 --style obsidian 必然走到"文件不存在"
+#: 分支，只记一条 WARNING 就静默跳过，用户拿到一份没主题的产物而退出码
+#: 仍是 0，CLI help 里还写着这个名字可用。名字换成任何字符串现象完全
+#: 一样，等于一个必然失败的假开关。
+#:
+#: 更根本的是它与本项目的样式约定冲突：除代码块基线外一律裸样式，要
+#: 排版样式请自己给 --style / --style-sheets。所以 --style 现在只认
+#: URL 与本地路径，与 --style-sheets 语义对齐，不再有"名字"这种第三态。
 
 #: highlight.js 本体。必须用 @highlightjs/cdn-assets 这个**官方预构建
 #: 浏览器包**，不能用 unpkg 上 highlight.js@x 的 lib/index.js——后者是裸
@@ -274,12 +278,15 @@ def _read_sheets(sheets: tuple[str, ...]) -> str:
 def _read_user_styles(styles: tuple[str, ...]) -> str:
     """把 ``--style`` 给出的样式表渲染成 <head> 片段。
 
-    三类取值：
-      * 内置主题名（当前仅 ``obsidian``）——读随包分发的 CSS 并内联
+    两类取值：
       * URL（http:// / https:// / //）——输出 <link>
       * 本地路径——读文件内联；读不到就退回 <link>，让浏览器去解析
 
     内联优先，因为产物常被当作单文件双击打开，外链会随文件移动而失效。
+
+    不再有"内置主题名"这一类：见模块常量处的说明。不带协议前缀的串
+    一律按本地路径处理，不存在就走下面的 <link> 回退分支并 WARNING，
+    行为与 --style-sheets 完全一致。
     """
     if not styles:
         return ""
@@ -287,17 +294,6 @@ def _read_user_styles(styles: tuple[str, ...]) -> str:
     for spec in styles:
         name = spec.strip()
         if not name:
-            continue
-        key = name.lower()
-        if key in BUILTIN_THEMES:
-            path = THEMES_DIR / f"{key}.css"
-            if not path.exists():
-                log.warning("内置主题 %r 找不到对应文件 %s，已跳过", key, path)
-                continue
-            parts.append(
-                f"<style>{path.read_text(encoding='utf-8').strip()}</style>\n"
-            )
-            log.debug("内联内置主题: %s", path)
             continue
         if re.match(r"^(?:https?:)?//", name):
             parts.append(f'<link rel="stylesheet" href="{name}">\n')
