@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -211,6 +212,13 @@ def test_make_progress_disabled_is_null():
 
 def test_make_progress_non_tty_is_log(monkeypatch):
     monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: False)
+    # 清掉前面用例残留的 md2html.progress 配置：get_logger 见到已配置的
+    # logger 会把级别抬到 DEBUG 并加 NullHandler 判定，导致本用例的
+    # INFO 起始行行为受执行顺序影响。
+    for h in list(logging.getLogger("md2html.progress").handlers):
+        logging.getLogger("md2html.progress").removeHandler(h)
+    logging.getLogger("md2html.progress").propagate = True
+    logging.getLogger("md2html.progress").setLevel(logging.NOTSET)
     p = make_progress(enabled=True)
     assert isinstance(p, LogProgress)
     p.close()  # 不抛、且卸掉 handler
@@ -302,6 +310,13 @@ def test_make_progress_color_choice(monkeypatch, tmp_path):
 def test_log_progress_survives_warning_level(capsys, monkeypatch):
     """降级进度行必须可见：控制台默认 WARNING 也不许把它静音。"""
     monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: False)
+    # 清掉前面用例残留的 md2html.progress 配置：get_logger 见到已配置的
+    # logger 会把级别抬到 DEBUG 并加 NullHandler 判定，导致本用例的
+    # INFO 起始行行为受执行顺序影响。
+    for h in list(logging.getLogger("md2html.progress").handlers):
+        logging.getLogger("md2html.progress").removeHandler(h)
+    logging.getLogger("md2html.progress").propagate = True
+    logging.getLogger("md2html.progress").setLevel(logging.NOTSET)
     p = make_progress(enabled=True)
     t = p.add_task("转换", total=2)
     p.advance(t)

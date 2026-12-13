@@ -29,9 +29,20 @@ LINE = re.compile(
 
 
 @pytest.fixture(autouse=True)
-def _reset_after():
+def _isolate_log_dir(tmp_path, monkeypatch):
+    """把日志目录钉到用例私有目录。
+
+    生产默认走 ~/.cache/md2html，测试绝不能碰它：既会污染开发者机器，
+    又会读到别的用例甚至别的运行留下的日志，断言随机飘。必须在
+    setup_cli_logging 之前设好——log_path() 每次调用都现读环境变量。
+    """
+    monkeypatch.setenv(mlog.LOG_DIR_ENV, str(tmp_path / "logs"))
     yield
     reset_cli_logging()
+
+
+def _body(tmp_path):
+    return (tmp_path / "logs" / mlog.LOG_FILENAME).read_text(encoding="utf-8")
 
 
 def _lines(text):
@@ -43,14 +54,14 @@ def _lines(text):
 def test_setup_returns_path_under_log_dir(tmp_path):
     reset_cli_logging()          # 上个用例的 handler 会让这里走"重复配置"分支
     p = setup_cli_logging()
-    assert p == tmp_path / "logs" / "md2html.log"
+    assert p == tmp_path / "logs" / mlog.LOG_FILENAME
     assert p.exists()
 
 
 def test_log_dir_env_override(tmp_path, monkeypatch):
     custom = tmp_path / "custom"
     reset_cli_logging()
-    monkeypatch.setenv("MD2HTML_LOG_DIR", str(custom))
+    monkeypatch.setenv(mlog.LOG_DIR_ENV, str(custom))
     p = setup_cli_logging()
     assert p == custom / "md2html.log"
     assert p.exists()
@@ -75,7 +86,7 @@ def test_default_level_warning_on_console(tmp_path):
     # 只剩末尾那句 log: 路径提示（typer.echo，不是日志记录）。
     assert not _lines(r.stderr), r.stderr
     assert r.stderr.strip().splitlines()[-1].startswith("log: "), r.stderr
-    body = (tmp_path / "logs" / "md2html.log").read_text()
+    body = _body(tmp_path)
     debug = [m for m in _lines(body) if m["level"] == "DEBUG"]
     assert debug, "文件里恒为 DEBUG，至少应有启动记录"
 
@@ -98,8 +109,15 @@ def test_verbose_verbose_debug_from_core(tmp_path):
 
 
 def test_quiet_equals_error_level(tmp_path):
-    r = runner.invoke(app, ["-q", "build", str(tmp_path / "nope")])
-    assert r.exit_code == 2
+    """-q 下错误仍要可见，但那句 "log:" 路径提示该闭嘴。
+
+    用坏配置触发错误：目录不存在会被 typer 的 exists=True 拦下、
+    空目录只是 WARNING 且退出 0，两者都不产出 ERROR 记录。
+    """
+    (tmp_path / "md2html.toml").write_text('output = [1, 2]\n', encoding="utf-8")
+    (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
+    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
+    assert r.exit_code == 2, r.stderr
     errs = [m for m in _lines(r.stderr) if m["level"] == "ERROR"]
     assert errs and all(m["name"].endswith(".cli") for m in errs), r.stderr
     assert "log: " not in r.stderr, "-q 时不要吱声"
@@ -113,22 +131,28 @@ def test_quiet_and_verbose_are_mutually_exclusive(tmp_path):
 
 
 def test_logs_go_to_stderr_not_stdout(tmp_path):
-    """真实 CLI：产物走 stdout、日志走 stderr，二者不混。
+    """真实 CLI：成功摘要走 stdout、日志走 stderr，二者不混。
 
     CliRunner 会把 stderr 并进 stdout，所以这里用 subprocess 跑真实命令。
+    批量模式把 HTML 写成文件，stdout 只剩摘要——stdout 必须是纯文本，
+    任何一行格式化日志混进去都算失败。
     """
+    import os
     import subprocess
     import sys
-    env = dict(__import__("os").environ, MD2HTML_LOG_DIR=str(tmp_path / "sub"))
+    env = dict(os.environ, **{mlog.LOG_DIR_ENV: str(tmp_path / "sub")})
     out = subprocess.run(
         [sys.executable, "-m", "md2html", "-vv", "build", SAMPLE_DIR],
         capture_output=True, text=True,
         cwd=str(REPO), env=env,
     )
     assert out.returncode == 0, out.stderr
-    assert out.stdout.startswith("<"), out.stdout[:200]
+    assert "written:" in out.stdout, out.stdout[:200]
+    # stdout 里不许出现任何一行格式化日志
     assert not [m for m in _lines(out.stdout)], out.stdout
     assert _lines(out.stderr), out.stderr
+    # 日志确实落盘到被隔离的目录，没碰 ~/.cache
+    assert (tmp_path / "sub" / mlog.LOG_FILENAME).exists()
 
 
 def test_console_handler_targets_stderr(tmp_path):
@@ -143,27 +167,43 @@ def test_console_handler_targets_stderr(tmp_path):
 def test_log_line_is_structured_text_not_json(tmp_path):
     setup_cli_logging(verbose=2)
     get_logger("core").info("转换完成: a -> b")
-    body = (tmp_path / "logs" / "md2html.log").read_text()
+    body = _body(tmp_path)
     line = body.splitlines()[-1]
     assert LINE.match(line), line
     assert not line.strip().startswith("{")
 
 
-def test_missing_input_is_logged(tmp_path):
-    r = runner.invoke(app, ["-q", "build", str(tmp_path / "nope")])
-    assert r.exit_code == 2
-    body = (tmp_path / "logs" / "md2html.log").read_text(encoding="utf-8")
-    assert any("nope" in m["msg"] and m["level"] == "ERROR" and m["name"].endswith(".cli")
-               for m in _lines(body)), body
+def test_config_error_is_logged_not_only_printed(tmp_path):
+    """配置出错时，控制台报错之外还必须落进日志文件。
 
-
-def test_bad_config_is_logged(tmp_path):
-    (tmp_path / "md2html.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
-    r = runner.invoke(app, ["-q", "build", "."])
+    只 echo 不记录的话，CI 里那份日志就查不到根因——这是本测试守的东西。
+    """
+    # 用 TOML 语法错触发：config 层只抛异常，记录 ERROR 的是 cli 层。
+    # （highlight 主题名目前不做校验，非法名会被当成 cdnjs 路径照常注入，
+    #  所以不能用它来造配置错误。）
+    (tmp_path / "md2html.toml").write_text('output = "site\n', encoding="utf-8")
+    (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
+    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
     assert r.exit_code == 2, r.stderr
-    body = (tmp_path / "logs" / "md2html.log").read_text(encoding="utf-8")
-    assert any("no-such.css" in m["msg"] and m["name"].endswith(".config")
-               for m in _lines(body)), body
+    body = _body(tmp_path)
+    errs = [m for m in _lines(body) if m["level"] == "ERROR"]
+    assert errs, body
+    assert any("md2html.toml" in m["msg"] for m in errs), body
+
+
+def test_bad_config_is_logged(tmp_path, monkeypatch):
+    (tmp_path / "md2html.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
+    (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
+    # 必须用绝对路径：CliRunner 的 cwd 是固定值，monkeypatch.chdir 改不到它，
+    # 写 "." 会让配置查找从错误的基准开始，用例假绿。
+    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
+    assert r.exit_code == 2, r.stderr
+    body = _body(tmp_path)
+    errs = [m for m in _lines(body) if m["level"] == "ERROR"]
+    assert any("no-such.css" in m["msg"] for m in errs), body
+    # 抛异常的模块（config）与记录错误的模块（cli）不是同一个，
+    # 这里只关心"错误被记下来了"，不绑定具体模块名。
+    assert errs and all(m["name"].startswith("md2html.") for m in errs), body
 
 
 def test_repeat_setup_does_not_duplicate_lines(tmp_path):
@@ -171,7 +211,7 @@ def test_repeat_setup_does_not_duplicate_lines(tmp_path):
     setup_cli_logging(verbose=2)
     setup_cli_logging(verbose=2)
     get_logger("core").info("一次")
-    body = (tmp_path / "logs" / "md2html.log").read_text()
+    body = _body(tmp_path)
     assert len([m for m in _lines(body) if m["msg"] == "一次"]) == 1, body
 
 

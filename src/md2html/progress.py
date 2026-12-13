@@ -108,7 +108,10 @@ class LogProgress:
     def add_task(self, description: str, total: int | None = None) -> TaskID:
         if total is not None:
             self._total = total
-        log.debug("开始批量转换：共 %d 个文件", self._total)
+        # 必须走 info：本类存在的意义就是"非 TTY 下也让用户看见反馈"，
+        # 而 _install 把专用 handler 钉在 INFO 级。写成 debug 会被那个
+        # handler 自己滤掉——装了 handler 却一行都不打。
+        log.info("开始批量转换：共 %d 个文件", self._total)
         return TaskID(0)
 
     def update(self, task: TaskID, **kwargs) -> None:  # noqa: D102
