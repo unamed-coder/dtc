@@ -86,15 +86,17 @@ def test_plan_targets_maps_stem_to_html(tmp_path):
     (tmp_path / "hello world.md").write_text("# x\n", encoding="utf-8")
     (tmp_path / "skip.txt").write_text("x", encoding="utf-8")
     (tmp_path / "sub").mkdir()
-    pairs, skipped_dirs, skipped_files = plan_targets(tmp_path, tmp_path / "out")
+    pairs, skipped_dirs, skipped_files, ignored = plan_targets(
+        tmp_path, tmp_path / "out"
+    )
     assert pairs == [(tmp_path / "hello world.md", tmp_path / "out" / "hello world.html")]
-    assert skipped_dirs == 1 and skipped_files == 1
+    assert skipped_dirs == 1 and skipped_files == 1 and ignored == 0
 
 
 def test_plan_targets_is_sorted(tmp_path):
     for n in ("b.md", "a.md", "c.md"):
         (tmp_path / n).write_text("# x\n", encoding="utf-8")
-    pairs, _, _ = plan_targets(tmp_path, tmp_path / "out")
+    pairs, _, _, _ = plan_targets(tmp_path, tmp_path / "out")
     assert [p.name for p, _ in pairs] == ["a.md", "b.md", "c.md"]
 
 

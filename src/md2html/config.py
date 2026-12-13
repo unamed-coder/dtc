@@ -22,6 +22,7 @@ from .assets import (
     is_known_highlight_theme,
     normalize_highlight_theme,
 )
+from .ignore import IgnoreError, Pattern, compile_patterns
 from .logging import get_logger
 
 log = get_logger("config")
@@ -39,6 +40,7 @@ FIELDS: dict[str, type] = {
     "escape_html": bool,
     "hard_wrap": bool,
     "recursive": bool,
+    "ignore": list,
 }
 
 #: 各字段默认值。output 默认 dist 而不是「写回源目录」：本工具定位是
@@ -50,6 +52,7 @@ DEFAULTS: dict[str, Any] = {
     "escape_html": False,
     "hard_wrap": False,
     "recursive": False,
+    "ignore": [],
 }
 
 
@@ -70,6 +73,8 @@ class Config:
     escape_html: bool
     hard_wrap: bool
     recursive: bool
+    #: 编译好的忽略规则。空元组 = 不忽略任何东西
+    ignore: tuple[Pattern, ...]
     #: 配置文件所在目录；相对路径的解析基准，也是配置生效的根
     root: Path
     #: 实际读到的配置文件路径；用默认配置时为 None
@@ -138,6 +143,7 @@ def load_config(path: Path | None) -> Config:
             escape_html=DEFAULTS["escape_html"],
             hard_wrap=DEFAULTS["hard_wrap"],
             recursive=DEFAULTS["recursive"],
+            ignore=(),
             root=Path.cwd(),
             source=None,
         )
@@ -163,6 +169,7 @@ def load_config(path: Path | None) -> Config:
     root = path.resolve().parent
     highlight = _normalize_highlight(values["highlight"], path)
     styles = _normalize_styles(values["styles"], root, path)
+    ignore = _normalize_ignore(values["ignore"], path)
 
     return Config(
         output=root / values["output"] if values["output"] else root / DEFAULTS["output"],
@@ -171,6 +178,7 @@ def load_config(path: Path | None) -> Config:
         escape_html=values["escape_html"],
         hard_wrap=values["hard_wrap"],
         recursive=values["recursive"],
+        ignore=ignore,
         root=root,
         source=path,
     )
@@ -264,6 +272,18 @@ def _normalize_styles(value: list, root: Path, path: Path) -> tuple[str, ...]:
         else:
             out.append(str((root / text).resolve()))
     return tuple(out)
+
+
+def _normalize_ignore(value: list, path: Path) -> tuple[Pattern, ...]:
+    """编译 ignore 规则表。规则写错直接报错，不跳过——
+
+    一条拼错的忽略规则若被静默丢弃，用户会以为某类笔记被排除了，实际它们
+    被发布出去。对发布工具来说这是内容泄露级别的错误，必须拦在开写之前。
+    """
+    try:
+        return compile_patterns(value, f"{path} 的 ignore")
+    except IgnoreError as exc:
+        raise ConfigError(str(exc)) from None
 
 
 def _looks_like_url(value: str) -> bool:

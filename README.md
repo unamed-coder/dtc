@@ -60,6 +60,7 @@ recursive = false
 | `escape_html` | 布尔 | `false` | 转义输入里的原始 HTML |
 | `hard_wrap` | 布尔 | `false` | 单个换行渲染成 `<br>` |
 | `recursive` | 布尔 | `false` | 是否递归处理子目录 |
+| `ignore` | 字符串数组 | `[]` | 不转换的目录名 / 文件名，见下 |
 
 **没有配置文件不是错误**：找不到就用上表的默认值，`dist/` 落地，一个裸 Markdown 仓库直接能跑。
 
@@ -75,6 +76,27 @@ error: 配置有误 —— /repo/md2html.toml 的 highlight 值是未知主题 '
   可用主题：agate, atom-one-dark, atom-one-light, github, github-dark, github-dark-dimmed, monokai, nord, obsidian, tokyo-night-dark, tokyo-night-light, vs2015
   关闭高亮：highlight = "none"
 ```
+
+### 忽略规则 `ignore`
+
+只认两种写法，**没有通配符**：
+
+```toml
+ignore = [
+  "private/",        # 目录：任意层级里叫 private 的目录，整棵不转换
+  "draft.md",        # 文件：任意层级里叫 draft.md 的文件（同名目录也挡）
+  "/README.md",      # 前导 / = 只匹配仓库根下那一段
+  "!keep.md",        # 取反：把前面规则排除掉的救回来
+  "# 注释",          # 裸 # 开头 = 注释，方便分组
+]
+```
+
+- **`* ? **` 都是字面量。** 写 `"*.md"` 只会忽略一个真叫 `*.md` 的文件，不会匹配 `a.md`。要按后缀批量排除，只能逐个列名。
+- **含 `/` 的规则直接报错**（如 `"notes/private/"`、`"**/tmp"`），不会当成字面量静默生效——那样你以为排除了，实际没有。想限定根下就写 `"/private/"`。
+- **大小写敏感**：`Draft.md` 不会忽略 `draft.md`。
+- **目录整棵剪掉**：`private/` 被忽略后，里面的文件不会被 `!` 救回（目录压根没被遍历）。想保留个别文件，就别忽略整个目录，改成忽略那几个文件名。
+- **被忽略目录里的文件不计入「N 个被 ignore 规则排除的 .md」**，它们从未被考察过；这个数只统计逐个判定过的文件。
+- 字面量 `#` 或 `!` 开头的文件名要转义，且 TOML 双引号字符串不认 `\#`，所以用单引号：`'\#readme.md'`。空串 `""` 和 `!!` 都会报错，不会静默变成一条无效规则。
 
 `highlight` 的合法值就是上面那 12 个名字（大小写不敏感），加 `none` / `off` / `false` / `no` / `""` 表示关闭。名字经过校验是有原因的：拼错的主题会被原样拼成 CDN 地址，服务器返回 404，页面不报错也不抛异常，只是代码块安静地没有颜色——这种「半对的产物」很难发现。
 

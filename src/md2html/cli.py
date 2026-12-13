@@ -234,7 +234,14 @@ def build_cmd(
     """把源目录里的 Markdown 批量转成 HTML，写进配置指定的输出目录。
 
     渲染选项（output / highlight / styles / escape_html / hard_wrap /
-    recursive）一律从 md2html.toml 读取；配置文件从源目录起逐级向上查找。
+    recursive / ignore）一律从 md2html.toml 读取；配置文件从源目录起逐级
+    向上查找。
+
+    忽略规则写在 md2html.toml 的 ignore 里，只认两种写法：目录名
+    （"private/"，末尾斜杠 = 仅目录）和文件名（"draft.md"，文件与同名
+    目录都算）。两者都匹配任意层级，加前导 / 则只匹配根下那一段；
+    加 ! 取反把前面规则排除的救回来。**没有通配符**——"*" "?" "**"
+    一律按字面量处理，含 "/" 的规则直接报错。被忽略的目录整棵不遍历。
     始终启用：GFM（表格/任务列表/脚注/删除线）、Obsidian Callout、
     Mermaid 代码块、KaTeX 公式，并注入对应的前端资源。
 
@@ -295,6 +302,7 @@ def build_cmd(
             config.output,
             options,
             recursive=config.recursive,
+            ignore=config.ignore,
             progress=progress,
         )
     except ValueError as exc:
@@ -342,8 +350,12 @@ def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
     notes: list[str] = []
     if outcome.skipped_dirs:
         notes.append(f"{outcome.skipped_dirs} 个子目录（recursive=false，未开启递归）")
+    if outcome.ignored_dirs:
+        notes.append(f"{outcome.ignored_dirs} 个被 ignore 规则整棵跳过的子目录")
     if outcome.skipped_files:
         notes.append(f"{outcome.skipped_files} 个非 .md 文件")
+    if outcome.ignored:
+        notes.append(f"{outcome.ignored} 个被 ignore 规则排除的 .md")
     if notes:
         typer.echo("skipped: " + "、".join(notes))
 

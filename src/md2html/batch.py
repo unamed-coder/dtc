@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import core
+from .ignore import Pattern, explain
 from .logging import get_logger
 
 log = get_logger("batch")
@@ -42,6 +43,10 @@ class BatchOutcome:
     skipped_dirs: int = 0
     #: 非 .md、非常规文件等被跳过的文件数
     skipped_files: int = 0
+    #: 被 ignore 规则排除的 Markdown 文件数
+    ignored: int = 0
+    #: 因 ignore 规则被整棵剪掉的子目录数
+    ignored_dirs: int = 0
 
     @property
     def total(self) -> int:
@@ -57,43 +62,111 @@ def is_markdown(path: Path) -> bool:
     return path.suffix.lower() in MD_SUFFIXES
 
 
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    """plan_targets 的结果包。用字段而不是裸元组：加计数不必改所有调用方。"""
+
+    pairs: list[tuple[Path, Path]]
+    skipped_dirs: int
+    ignored_dirs: int
+    skipped_files: int
+    ignored: int
+
+    def __iter__(self):
+        # 兼容旧的四元解包写法 (pairs, skipped_dirs, skipped_files, ignored)
+        return iter((self.pairs, self.skipped_dirs, self.skipped_files, self.ignored))
+
+
 def plan_targets(
     input_dir: Path,
     output_dir: Path,
     *,
     recursive: bool = False,
-) -> tuple[list[tuple[Path, Path]], int, int]:
-    """列出本批要转换的 (源文件, 目标文件) 对，以及跳过的子目录/文件数。
+    ignore: tuple[Pattern, ...] = (),
+    output_is_inside: bool = False,
+) -> tuple[list[tuple[Path, Path]], int, int, int]:
+    """列出本批要转换的 (源文件, 目标文件) 对，以及跳过的目录/文件/忽略计数。
 
     只遍历、不写盘，方便测试单独校验命名与跳过计数。遍历结果按源文件路径
     排序，保证多平台下产物顺序与日志顺序稳定。
 
-    ``recursive=True`` 时递归收集并保留相对目录结构；此时不会有子目录被
-    跳过，skipped_dirs 恒为 0。
+    ``recursive=True`` 时递归收集并保留相对目录结构；此时不会有子目录因
+    「非递归」被跳过，skipped_dirs 恒为 0，被剪掉的目录计入 ignored_dirs。
+
+    ``output_is_inside`` 为 True 时不做输出目录自排除：调用方（convert_directory）
+    只在确认「递归 + 输出在源内」已经报错退出后才会这么传。默认 False 时，
+    输出目录位于源目录之内会被当作忽略目录剪掉，避免把刚产出的 HTML 再扫进来。
+
+    忽略目录会**整棵剪掉、不再往下遍历**，而被剪掉目录
+    里的 .md 不计入 ignored 计数——它们从未被考察过，报数会让人以为逐个判断过。
     """
     pairs: list[tuple[Path, Path]] = []
     skipped_dirs = 0
+    ignored_dirs = 0
     skipped_files = 0
-    for entry in sorted(input_dir.rglob("*") if recursive else input_dir.iterdir()):
-        if entry.is_dir():
-            if not recursive:
-                skipped_dirs += 1
-                log.debug("跳过子目录（非递归）: %s", entry)
-            continue
-        if not entry.is_file():
-            # 符号链接指向不存在目标、FIFO、socket 等：不是可读取的常规文件
+    ignored = 0
+    # 输出目录的自排除只在它在源内时才有意义；resolve 后比较能识破符号链接绕行
+    out_resolved = output_dir.resolve() if not output_is_inside else None
+
+    def walk(dir_path: Path) -> None:
+        """深度优先遍历一个目录，先判目录再进其内容。
+
+        必须自己递归而不能用 rglob：rglob 把一个目录的子项排在目录自身
+        之前产出，等遍历到「该目录被忽略」时它的文件早已被收进结果里，
+        剪枝等于没做。DFS 让「忽略目录」能真正阻止下探。
+        """
+        nonlocal skipped_dirs, ignored_dirs, skipped_files, ignored
+        try:
+            entries = sorted(dir_path.iterdir(), key=lambda e: (not e.is_dir(), e.name))
+        except OSError as exc:
+            # 中途失去权限/被删除：记一次跳过，不中断整批
             skipped_files += 1
-            log.debug("跳过非常规文件: %s", entry)
-            continue
-        if not is_markdown(entry):
-            skipped_files += 1
-            log.debug("跳过非 Markdown 文件: %s", entry)
-            continue
-        rel = entry.relative_to(input_dir)
-        # 换后缀只动最后一段，中间的子目录原样保留
-        pairs.append((entry, output_dir / rel.with_name(rel.stem + HTML_SUFFIX)))
+            log.warning("无法列出目录内容，已跳过: %s（%s）", dir_path, exc)
+            return
+        for entry in entries:
+            if entry.is_dir():
+                if not recursive:
+                    skipped_dirs += 1
+                    log.debug("跳过子目录（非递归）: %s", entry)
+                    continue
+                if out_resolved is not None and entry.resolve() == out_resolved:
+                    log.debug("跳过输出目录自身: %s", entry)
+                    continue
+                rel = entry.relative_to(input_dir)
+                verdict, why = explain(ignore, rel, is_dir=True)
+                if verdict is True:
+                    ignored_dirs += 1
+                    log.debug("忽略目录（整棵跳过）: %s（规则 %s）", entry, why)
+                    continue
+                if verdict is False:
+                    log.debug("取反规则保留目录，继续下探: %s（规则 %s）", entry, why)
+                walk(entry)
+                continue
+            if not entry.is_file():
+                # 符号链接指向不存在目标、FIFO、socket 等：不是可读取的常规文件
+                skipped_files += 1
+                log.debug("跳过非常规文件: %s", entry)
+                continue
+            if not is_markdown(entry):
+                skipped_files += 1
+                log.debug("跳过非 Markdown 文件: %s", entry)
+                continue
+            rel = entry.relative_to(input_dir)
+            verdict, why = explain(ignore, rel, is_dir=False)
+            if verdict is True:
+                ignored += 1
+                log.debug("忽略文件: %s（规则 %s）", entry, why)
+                continue
+            if verdict is False:
+                log.debug("取反规则保留文件: %s（规则 %s）", entry, why)
+            # 换后缀只动最后一段，中间的子目录原样保留
+            pairs.append((entry, output_dir / rel.with_name(rel.stem + HTML_SUFFIX)))
+
+    if not input_dir.is_dir():
+        raise ValueError(f"输入目录不可访问（不是目录或权限不足）: {input_dir}")
+    walk(input_dir)
     pairs.sort(key=lambda pair: pair[0])
-    return pairs, skipped_dirs, skipped_files
+    return _Plan(pairs, skipped_dirs, ignored_dirs, skipped_files, ignored)
 
 def _is_inside(child: Path, parent: Path) -> bool:
     """child 是否位于 parent 之内（相等也算在内）。"""
@@ -125,6 +198,7 @@ def convert_directory(
     options: core.RenderOptions,
     *,
     recursive: bool = False,
+    ignore: tuple[Pattern, ...] = (),
     progress=None,
 ) -> BatchOutcome:
     """把 input_dir 下的 .md 全部转成同名 .html 写进 output_dir。
@@ -155,9 +229,16 @@ def convert_directory(
         )
 
     outcome = BatchOutcome()
-    pairs, outcome.skipped_dirs, outcome.skipped_files = plan_targets(
-        input_dir, output_dir, recursive=recursive
+    plan = plan_targets(input_dir, output_dir, recursive=recursive, ignore=ignore,
+        # 走到这里说明上面的检查已放行：递归 + 输出在源内只会是「非递归」组合，
+        # 此时输出目录里的 .md 本就不该被扫（顶层 iterdir 会看到），仍需自排除
+        output_is_inside=False,
     )
+    pairs = plan.pairs
+    outcome.skipped_dirs = plan.skipped_dirs
+    outcome.ignored_dirs = plan.ignored_dirs
+    outcome.skipped_files = plan.skipped_files
+    outcome.ignored = plan.ignored
 
     if not pairs:
         # 先判空再建目录：空输入不该在磁盘上留下一个凭空出现的空目录，
