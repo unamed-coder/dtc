@@ -21,15 +21,31 @@ from .logging import get_logger
 
 log = get_logger("assets")
 
+_CDN = "https://unpkg.com"
+
+#: 产物正文的作用域类名。callout.css / highlight.css 的每条规则都以它为
+#: 前缀，core._scope() 用它裹住正文——三处必须一致，改名字要同步改 CSS。
+#: 原本住在 constants.py，那个模块的唯一任务是打破 assets <-> syntax 的
+#: 导入环；高亮改为前端方案后 syntax 模块已删除，环不复存在，收回这里。
+SCOPE_CLASS = "md2html"
+
 KATEX_VERSION = "0.16.9"
 MERMAID_VERSION = "11"
+HIGHLIGHT_VERSION = "11.11.1"
 
-#: 产物正文的作用域类名。callout.css 的每条规则都以它为前缀，
-#: core._scope() 用它裹住正文——两处必须一致，改名字要同步改 CSS。
-SCOPE_CLASS = "md2html"
+KATEX_CSS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.css"
+#: 只要 katex.min.js 本体。auto-render 扩展（contrib/auto-render.min.js）已移除：
+#: 它的工作方式是「在元素文本里扫描 $...$ / $$...$$ 定界符」，而 math.py 产出的
+#: <span class="math"> 里 $ 早已被剥掉，扫描必然零命中——公式一个都不渲染，
+#: 且 throwOnError 之下连报错都没有。详见 katex_bootstrap() 的注释。
+KATEX_JS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.js"
+MERMAID_ESM = f"{_CDN}/mermaid@{MERMAID_VERSION}/dist/mermaid.esm.min.mjs"
 
 #: Obsidian Callout 的样式表。与 plugins/callout.py 同目录，随包分发。
 CALLOUT_CSS_PATH = Path(__file__).resolve().parent / "plugins" / "callout.css"
+
+#: 代码排版基线。与 callout.css 同样内联；着色用的 hljs 主题来自 CDN。
+HIGHLIGHT_CSS_PATH = Path(__file__).resolve().parent / "plugins" / "highlight.css"
 
 #: 独立样式表目录。与 plugins/ 分开：这里放的是整套文档主题，
 #: 用户也可以把自己的 .css 丢进来按名字引用。
@@ -39,15 +55,42 @@ THEMES_DIR = Path(__file__).resolve().parent / "styles"
 #: --style obsidian 就会内联 styles/obsidian.css。
 BUILTIN_THEMES: frozenset[str] = frozenset({"obsidian"})
 
-_CDN = "https://unpkg.com"
+#: highlight.js 本体。必须用 @highlightjs/cdn-assets 这个**官方预构建
+#: 浏览器包**，不能用 unpkg 上 highlight.js@x 的 lib/index.js——后者是裸
+#: CJS（内容就是一串 require('./languages/...')），浏览器 <script src>
+#: 加载会立刻抛 "require is not defined"，一个代码块都不会着色，而且这个
+#: 错误只在真实浏览器里出现，转换成 HTML 的断言全都能过。
+#: 该包是 UMD，会把 hljs 挂成全局变量，正合 defer + 普通 script 的用法。
+HIGHLIGHT_JS = f"{_CDN}/@highlightjs/cdn-assets@{HIGHLIGHT_VERSION}/highlight.min.js"
 
-KATEX_CSS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.css"
-#: 只要 katex.min.js 本体。auto-render 扩展（contrib/auto-render.min.js）已移除：
-#: 它的工作方式是「在元素文本里扫描 $...$ / $$...$$ 定界符」，而 math.py 产出的
-#: <span class="math"> 里 $ 早已被剥掉，扫描必然零命中——公式一个都不渲染，
-#: 且 throwOnError 之下连报错都没有。详见 katex_bootstrap() 的注释。
-KATEX_JS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.js"
-MERMAID_ESM = f"{_CDN}/mermaid@{MERMAID_VERSION}/dist/mermaid.esm.min.mjs"
+#: 内置可选主题。名字即样式表文件名（不含 .css），--highlight 按名字取。
+#: 每个地址都实测过可达（HTTP 200）；**不要凭印象往这里加名字**——
+#: dracula 这个常见主题在 11.x 的 styles/ 下并不存在（404），
+#: one-dark-pro / solarized-* / catppuccin-* 同理。
+HIGHLIGHT_THEMES: tuple[str, ...] = (
+    "github-dark",
+    "github",
+    "github-dark-dimmed",
+    "atom-one-dark",
+    "atom-one-light",
+    "monokai",
+    "vs2015",
+    "tokyo-night-dark",
+    "tokyo-night-light",
+    "nord",
+    "obsidian",
+    "agate",
+)
+
+#: 默认主题。必须与 core.DEFAULT_THEME 一致。
+DEFAULT_HIGHLIGHT_THEME = "github-dark"
+
+
+def highlight_theme_url(theme: str) -> str:
+    """拼出主题样式表地址。未登记的名字也照拼——hljs 主题按文件名取，
+    用户可能要用更新版本里新增的主题；拼错最多是 404（页面变成无配色的
+    纯文本代码块），由其后的降级策略兜住，不会拖垮整篇文档。"""
+    return f"{_CDN}/@highlightjs/cdn-assets@{HIGHLIGHT_VERSION}/styles/{theme}.min.css"
 
 
 def katex_head() -> str:
@@ -81,6 +124,32 @@ def katex_bootstrap() -> str:
         "try{window.katex.render(el.textContent,el,{"
         "displayMode:el.tagName==='DIV',throwOnError:false});}"
         "catch(e){console.warn('[md2html] 公式渲染失败:',e&&e.message);}"
+        "});"
+        "});\n"
+        "</script>\n"
+    )
+
+
+def highlight_bootstrap() -> str:
+    """hljs 解析完成后，只渲染本工具产出的代码块。
+
+    为什么需要这段脚本而不是 hljs 的自动初始化：产物正文被裹在
+    ``<div class="md2html">`` 里（见 core._scope），页面可能还嵌着别人的
+    代码块。把选择器收到本工具自己产出的节点上，才不会去动宿主的代码。
+
+    用 defer + DOMContentLoaded 双保险：hljs 是 defer 脚本，执行时文档已
+    解析完，但保险起见仍在 DOMContentLoaded 里跑。失败只 warn——没颜色
+    不等于坏页面，与 KaTeX / Mermaid 的降级口径一致。
+    """
+    return (
+        "<script>\n"
+        "document.addEventListener('DOMContentLoaded',function(){"
+        "if(typeof window.hljs==='undefined'||typeof window.hljs.highlightElement!=='function'){"
+        "console.warn('[md2html] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
+        "return;}"
+        f"document.querySelectorAll('.{SCOPE_CLASS} pre>code').forEach(function(el){{"
+        "try{window.hljs.highlightElement(el);}"
+        "catch(e){console.warn('[md2html] 代码块高亮失败:',e&&e.message);}"
         "});"
         "});\n"
         "</script>\n"
@@ -135,6 +204,30 @@ def callout_style() -> str:
     css = _anchor_scope(css)
 
     return f"<style>\n{css}\n</style>\n"
+
+
+def highlight_head(theme: str | None = DEFAULT_HIGHLIGHT_THEME) -> str:
+    """代码高亮的 <head> 部分：先主题样式表，再 hljs 本体（defer）。
+
+    ``theme`` 为 None 表示关闭高亮：此时**仍然内联代码块基线排版**——
+    缩进代码块与没有语言标注的围栏块本来就没有语言信息，前端也无从着色，
+    但它们同样需要等宽字体、换行和内边距，否则会糊成正文段落。
+
+    顺序不能颠倒：主题表先到，脚本 defer 到解析完成后才执行，两者不会
+    互相阻塞渲染。
+    """
+    base = HIGHLIGHT_CSS_PATH.read_text(encoding="utf-8").strip()
+    if theme is None:
+        log.debug("语法高亮关闭：只注入代码基线排版，不加载 highlight.js")
+        return f"<style>\n{base}\n</style>\n"
+    url = highlight_theme_url(theme)
+    if theme not in HIGHLIGHT_THEMES:
+        log.debug("高亮主题 %r 不在内置清单内，仍按该名字取 CDN 样式表", theme)
+    return (
+        f"<style>\n{base}\n</style>\n"
+        f'<link rel="stylesheet" href="{url}">\n'
+        f'<script src="{HIGHLIGHT_JS}" defer></script>\n'
+    )
 
 
 def _inline_sheet(path: Path) -> str:
@@ -231,20 +324,31 @@ def mermaid_style() -> str:
 def build_head(
     styles: tuple[str, ...] = (),
     sheets: tuple[str, ...] = (),
+    highlight_theme: str | None = DEFAULT_HIGHLIGHT_THEME,
 ) -> str:
-    """拼出要插进 <head> 的资源标签：Callout CSS + Mermaid CSS + KaTeX，随后是用户样式。
+    """拼出 <head> 资源标签：Callout / 代码高亮 / Mermaid 的样式，KaTeX，
+    随后是用户样式。
 
-    Callout 无需前端 JS（折叠靠原生 <details>），所以 tail 里没有它的脚本。
+    Callout 不需要前端 JS（折叠靠原生 <details>）；代码高亮需要，但它的
+    <script> 随 highlight_head() 一起出在这里（defer），不在 tail 里。
 
     ``styles`` 是 ``--style`` 传进来的附加样式表，排在内置样式
-    **之后**，因此可以直接覆盖它的变量与规则。
+    **之后**，因此可以直接覆盖它的变量与规则——包括高亮主题的底色变量。
     """
-    parts: list[str] = [callout_style(), mermaid_style(), katex_head()]
+    parts: list[str] = [
+        callout_style(),
+        highlight_head(highlight_theme),
+        mermaid_style(),
+        katex_head(),
+    ]
     parts.append(_read_user_styles(styles))
     parts.append(_read_sheets(sheets))
     return "".join(parts)
 
 
 def build_tail() -> str:
-    """拼出要放在 </body> 前的引导脚本：KaTeX 排版 + Mermaid 画图。"""
-    return katex_bootstrap() + mermaid_bootstrap()
+    """拼出要放在 </body> 前的引导脚本：KaTeX 排版 + Mermaid 画图 + 代码高亮。
+
+    顺序无所谓：三者操作互不重叠的节点（.math / div.mermaid / pre>code）。
+    """
+    return katex_bootstrap() + mermaid_bootstrap() + highlight_bootstrap()

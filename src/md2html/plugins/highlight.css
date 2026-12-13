@@ -1,0 +1,63 @@
+/* 代码块排版基线与高亮配色挂载点。
+ *
+ * 职责分两半，必须一起出现：
+ *   - 基线（本文件）：给 <pre> / <code> 等宽字体、换行、内边距、底色。
+ *     不管开没开高亮都需要它——否则代码块会糊成正文段落。
+ *     HEAD 之前没有这份样式，代码块在浏览器里是无格式纯文本。
+ *   - 着色：由浏览器端的 highlight.js 完成。它往 <code> 里的 token 上挂
+ *     hljs-* class，具体颜色来自 CDN 上的主题样式表（assets.HIGHLIGHT_CSS），
+ *     本文件不写任何 token 颜色。
+ *
+ * 为什么 hljs 默认的内联样式在这里够用、仍要自己给 pre 底色：
+ * hljs 主题的 .hljs 规则会同时给 background 与 color，但那只覆盖
+ * <code> 区域；<pre> 自身的内边距区域需要同色，否则换行后能看到色块边界。
+ * 这里用 --md2html-code-bg / --md2html-code-fg 两个变量对齐，用户用
+ * --style 覆盖变量即可整体换底色，不必跟 hljs 主题打架。
+ *
+ * 作用域统一收在 .md2html 下，与 callout.css 同一策略：片段模式常被嵌进
+ * 别人的页面，全局的 pre/code 规则会污染宿主。
+ */
+
+/* ---- 基线排版：不依赖高亮是否开启 ---- */
+
+.md2html pre {
+	/* hljs 主题的 .hljs 规则也带 background，两处取同一变量才不会出现
+	   内边距与代码区两种底色。变量在这里给兜底值：高亮关闭时没有
+	   hljs 主题表，pre 仍是有边界的代码块而不是透明文字。 */
+	background-color: var(--md2html-code-bg, #282a36);
+	color: var(--md2html-code-fg, #f8f8f2);
+	font-family: var(--md2html-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-size: 0.9em;
+	line-height: 1.55;
+	/* 长行换行而不是撑破布局。代码块横向溢出是文档页最常见的破版原因。
+	   想保留横向滚动的用户可自行覆盖成 white-space: pre; overflow-x: auto; */
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	tab-size: 2;
+	margin: 0.9em 0;
+	padding: 0.85em 1em;
+	border-radius: 6px;
+}
+
+/* hljs 会给 <code> 挂 .hljs 类并自带 padding/background/display:block。
+   pre 已经负责了这些，这里归零，避免内外两层样式叠加出双倍内边距。 */
+.md2html pre > code.hljs {
+	padding: 0;
+	background: transparent;
+	display: inline;
+}
+
+/* 行内代码：与代码块区分开，避免把 `code` 读成普通文字。
+   hljs 不处理行内代码（没有语言上下文），所以它恒为纯文本样式。 */
+.md2html :not(pre) > code {
+	font-family: var(--md2html-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-size: 0.88em;
+	padding: 0.15em 0.4em;
+	border-radius: 4px;
+	background-color: var(--md2html-code-bg, #282a36);
+	color: var(--md2html-code-fg, #f8f8f2);
+}
+
+/* CDN 不可达时的降级：hljs 没跑，<code> 上没有 .hljs，正文仍是等宽纯文本，
+   排版与高亮成功时基本一致，只是没有颜色。不做任何"假装成功"的处理——
+   与 KaTeX / Mermaid 的降级策略保持一致，各归各位。 */

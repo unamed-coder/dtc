@@ -14,10 +14,19 @@ from typing import Annotated
 import typer
 
 from ._version import __version__
+from .assets import HIGHLIGHT_THEMES as _HIGHLIGHT_THEMES
 from .batch import convert_directory
-from .core import DEFAULT_PLUGINS, EXTENSIONS, RenderOptions, convert
+from .core import (
+    DEFAULT_PLUGINS,
+    DEFAULT_THEME,
+    DEFAULT_TITLE,
+    EXTENSIONS,
+    RenderOptions,
+    convert,
+)
 from .logging import get_logger, reset_cli_logging, setup_cli_logging
 from .progress import make_progress
+
 
 app = typer.Typer(
     name="md2html",
@@ -207,6 +216,17 @@ StyleOpt = Annotated[
 ]
 
 
+HighlightOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--highlight",
+        help="代码高亮主题名，或 none 关闭高亮（代码块只保留排版，不着色）。"
+        "着色在浏览器端由 highlight.js 完成，因此产物需要网络加载 CDN 资源；"
+        f"可选：{', '.join(_HIGHLIGHT_THEMES)}。",
+    ),
+]
+
+
 NoProgressOpt = Annotated[
     bool,
     typer.Option(
@@ -214,6 +234,36 @@ NoProgressOpt = Annotated[
         help="不显示进度条，只输出结果汇总（适合 CI 日志）。--quiet 下自动生效。",
     ),
 ]
+
+
+def _resolve_title(value: str | None) -> str:
+    """把 --title 的命令行值收敛成最终 <title>。
+
+    目录模式与单文件模式必须共用同一个默认值。typer 把默认值交给 click
+    之后，未显式传 --title 时透传进来的不总是签名里写的那个串（click 会
+    拿参数名的展示值兜底，实测出现 "Document"），于是同一份 Markdown 在
+    两种模式下会渲染出不同的 <title>。两条分支都在构造 RenderOptions 时
+    过一遍这里，而不是在调用传参处兜——后者会被 _convert_dir 内部的
+    RenderOptions 用形参重新覆盖。
+    """
+    if value is None or not value.strip():
+        return DEFAULT_TITLE
+    return value
+
+
+def _resolve_highlight(value: str | None) -> str | None:
+    """把 --highlight 的命令行值翻译成 RenderOptions.highlight。
+
+    ``none`` / ``off`` / ``false``（大小写不敏感）都表示关闭高亮——
+    用户不该为了关掉一个功能去翻源码找 None 怎么传。其余值原样透传：
+    未登记的主题名也放行，hljs 按文件名取样式表，拼错最多 404 变成
+    无配色纯文本，不值得为它报错中断整次转换。
+    """
+    if value is None:
+        return DEFAULT_THEME
+    if value.strip().lower() in {"none", "off", "false", "no"}:
+        return None
+    return value
 
 
 _DIR_INPUT_DOC = """
@@ -231,9 +281,10 @@ def convert_cmd(
     full: FullOpt = False,
     escape_html: EscapeOpt = False,
     hard_wrap: HardWrapOpt = False,
-    title: TitleOpt = "Converted Document",
+    title: TitleOpt = DEFAULT_TITLE,
     style: StyleOpt = None,
     style_sheets: SheetsOpt = None,
+    highlight: HighlightOpt = "github-dark",
     no_progress: NoProgressOpt = False,
 ) -> None:
     """把 Markdown 转成 HTML；输入是目录时批量转换其中的 .md 文件。
@@ -245,14 +296,15 @@ def convert_cmd(
         _convert_dir(
             ctx,
             Path(input),
-            output,
-            full,
-            escape_html,
-            hard_wrap,
-            title,
-            style,
-            style_sheets,
-            no_progress,
+            output_dir=output,
+            full=full,
+            escape_html=escape_html,
+            hard_wrap=hard_wrap,
+            title=title,
+            style=style,
+            style_sheets=style_sheets,
+            highlight=highlight,
+            no_progress=no_progress,
         )
         return
 
@@ -264,9 +316,10 @@ def convert_cmd(
         escape=escape_html,
         hard_wrap=hard_wrap,
         full_document=full,
-        title=title,
+        title=_resolve_title(title),
         styles=style or [],
         sheets=tuple(str(p) for p in (style_sheets or [])),
+        highlight=_resolve_highlight(highlight),
     )
     html = convert(text, options)
     log.info(
@@ -300,6 +353,7 @@ def _convert_dir(
     title: str,
     style: list[str] | None,
     style_sheets: list[Path] | None,
+    highlight: str | None,
     no_progress: bool,
 ) -> None:
     """目录分支：非递归转顶层 .md 为同名 .html。
@@ -317,9 +371,10 @@ def _convert_dir(
         escape=escape_html,
         hard_wrap=hard_wrap,
         full_document=full,
-        title=title,
+        title=_resolve_title(title),
         styles=style or [],
         sheets=tuple(str(p) for p in (style_sheets or [])),
+        highlight=_resolve_highlight(highlight),
     )
 
     # --quiet 时顺带关掉进度条：用户明确要求安静，画条与之矛盾。
