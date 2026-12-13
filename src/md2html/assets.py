@@ -140,6 +140,10 @@ def highlight_bootstrap() -> str:
     用 defer + DOMContentLoaded 双保险：hljs 是 defer 脚本，执行时文档已
     解析完，但保险起见仍在 DOMContentLoaded 里跑。失败只 warn——没颜色
     不等于坏页面，与 KaTeX / Mermaid 的降级口径一致。
+
+    未指定语种的代码块（裸 ``` 与缩进代码块）**故意不着色**，只是纯文本
+    等宽排版。原因见下面选择器上的注释：hljs 会自动猜语言，猜错比不染
+    更糟。
     """
     return (
         "<script>\n"
@@ -147,7 +151,19 @@ def highlight_bootstrap() -> str:
         "if(typeof window.hljs==='undefined'||typeof window.hljs.highlightElement!=='function'){"
         "console.warn('[md2html] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
         "return;}"
-        f"document.querySelectorAll('.{SCOPE_CLASS} pre>code').forEach(function(el){{"
+        # 只处理带 language-* 的代码块。**必须**跳过没有语言类的：
+        # hljs.highlightElement 在元素无 language-* 时会走自动猜测
+        # （等价于 highlightAuto），裸 ``` 与缩进代码块就会被猜出一身
+        # 颜色——短样本上猜得极不可靠，而"染错色"比"没颜色"糟得多：
+        # 读者会以为那些被染色的词真有语法含义。
+        # mistune 只在 info string 有语种时才写 language-*（见其
+        # HTMLRenderer.block_code），所以"有没有类"就是"用户指没指定"的
+        # 准确判据，不必再解析 info string。
+        # 选择器字符串用**双引号**包：属性值那层是单引号 language-'...'，
+        # 外层若也用单引号，JS 字符串会在 [class*=' 处提前闭合，整段脚本
+        # 语法错误、代码块一个都不着色。这类错误正则断言看不出来，
+        # 只有 node --check 抓得到（test_katex_bootstrap_is_valid_js 覆盖）。
+        f'document.querySelectorAll(".{SCOPE_CLASS} pre>code[class*=\'language-\']").forEach(function(el){{'
         "try{window.hljs.highlightElement(el);}"
         "catch(e){console.warn('[md2html] 代码块高亮失败:',e&&e.message);}"
         "});"
