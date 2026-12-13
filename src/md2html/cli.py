@@ -1,36 +1,36 @@
-"""命令行入口：md2html convert。
+"""命令行入口：md2html build / md2html plugins。
 
 设计取舍：GFM 与三个自研扩展（Obsidian Callout / Mermaid / KaTeX）
-一律常开，不再提供关闭开关；前端资源也总是注入，保证产物双击即渲染。
-因此这里只剩「真正影响输出」的选项。
+一律常开，不提供关闭开关；前端资源也总是注入，保证产物双击即渲染。
+**渲染相关的选项全部住在 md2html.toml**（见 config.py），命令行只剩
+输入路径与输出控制——配置描述「这个仓库怎么发布」，命令行描述
+「这次在哪儿跑」，两者不该混在一起。
 """
 
 from __future__ import annotations
 
-import sys
+import os
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from ._version import __version__
-from .assets import HIGHLIGHT_THEMES as _HIGHLIGHT_THEMES
 from .batch import convert_directory
+from .config import ConfigError, find_config, load_config
 from .core import (
+    DEFAULT_DOC_TITLE,
     DEFAULT_PLUGINS,
-    DEFAULT_THEME,
-    DEFAULT_TITLE,
     EXTENSIONS,
     RenderOptions,
-    convert,
 )
-from .logging import get_logger, reset_cli_logging, setup_cli_logging
+from .logging import get_logger, setup_cli_logging
 from .progress import make_progress
 
 
 app = typer.Typer(
     name="md2html",
-    help="把 Markdown 转成 HTML 的小工具。",
+    help="把 Markdown 笔记仓库批量发布成静态 HTML 站点。",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -91,7 +91,7 @@ QuietOpt = Annotated[
     typer.Option(
         "-q",
         "--quiet",
-        help="静默：等价于 --log-level ERROR，只留错误。与 -v 互斥。",
+        help="静默：只留错误。与 -v 互斥。",
         is_eager=True,
         flag_value=True,
     ),
@@ -102,7 +102,7 @@ class _RootGroup(typer.core.TyperGroup):
     """让 -v / -q 写在子命令之后同样生效。
 
     click 的 MultiCommand 一旦识别出子命令，就把剩余选项全交给子命令解析，
-    于是 `md2html convert -v` 会报 Usage 错误。这里在父类解析之前，先把
+    于是 `md2html build -v` 会报 Usage 错误。这里在父类解析之前，先把
     属于根级的 -v / -q / --verbose / --quiet 从子命令的参数段里摘出来，
     交给根级 Option（唯一真相来源，定义在 main 上）处理。
     """
@@ -152,81 +152,28 @@ def main(
         typer.Option("--version", "-V", help="显示版本号后退出。", callback=_version_callback, is_eager=True),
     ] = False,
 ) -> None:
-    """md2html —— Markdown 转 HTML。
+    """md2html —— 把 Markdown 笔记仓库发布成静态 HTML 站点。
 
+    配置全部来自仓库根下的 md2html.toml（找不到则用默认值，输出 dist/）。
     日志同时写到 stderr 与日志文件（默认 ~/.cache/md2html/md2html.log，
     可用环境变量 MD2HTML_LOG_DIR 改位置）；文件里恒为 DEBUG，比控制台更细。
     """
     # 日志只在根回调配一次。-v/-q 设了 is_eager，先于子命令回调解析，
-    # 所以写在子命令之后（md2html convert -v）同样生效；子命令不重复配置、不重复接参。
+    # 所以写在子命令之后（md2html build -v）同样生效；子命令不重复配置、不重复接参。
     _configure_logging(ctx, verbose, quiet)
 
 
+#: 输入路径。默认当前目录——本工具的常态就是「在笔记仓库里敲一下」。
 InputArg = Annotated[
-    str,
+    Path,
     typer.Argument(
-        help="输入路径：文件转单个 .md，目录转其中顶层的全部 .md；传 - 表示从标准输入读取。",
+        help="源目录：转其中的 Markdown 文件。省略则用当前目录。",
         exists=True,
-    ),
-]
-OutputOpt = Annotated[
-    Path | None,
-    typer.Option(
-        "--output",
-        "-o",
-        help="输出路径：输入是文件时为输出文件（省略则写到标准输出），"
-        "输入是目录时为输出目录（省略则写回输入目录）。",
-    ),
-]
-FullOpt = Annotated[
-    bool,
-    typer.Option("--full/--fragment", help="输出完整 HTML5 页面，还是只输出片段（默认片段）。"),
-]
-EscapeOpt = Annotated[
-    bool,
-    typer.Option("--escape-html/--keep-html", help="转义输入中的原始 HTML（默认原样保留）。"),
-]
-HardWrapOpt = Annotated[
-    bool,
-    typer.Option("--hard-wrap", help="把单个换行渲染成 <br>。"),
-]
-TitleOpt = Annotated[
-    str,
-    typer.Option("--title", help="--full 模式下使用的 <title>。"),
-]
-SheetsOpt = Annotated[
-    list[Path] | None,
-    typer.Option(
-        "--style-sheets",
-        help="外部样式表文件路径，可重复传入；文件内容内联进 <head>，"
-        "按给定顺序排在内置样式之后。只在 --full 下生效。",
-        exists=True,
-        dir_okay=False,
+        file_okay=False,
+        dir_okay=True,
         readable=True,
-        path_type=Path,
     ),
 ]
-StyleOpt = Annotated[
-    list[str] | None,
-    typer.Option(
-        "--style",
-        help="附加样式表路径或 URL，可重复传入；按给定顺序在内置样式之后注入。"
-        "只在 --full 下生效。本地路径会被内联进产物，URL 输出 <link>；"
-        "不认主题名，排版样式请直接给 .css 路径或地址。",
-    ),
-]
-
-
-HighlightOpt = Annotated[
-    str | None,
-    typer.Option(
-        "--highlight",
-        help="代码高亮主题名，或 none 关闭高亮（代码块只保留排版，不着色）。"
-        "着色在浏览器端由 highlight.js 完成，因此产物需要网络加载 CDN 资源；"
-        f"可选：{', '.join(_HIGHLIGHT_THEMES)}。",
-    ),
-]
-
 
 NoProgressOpt = Annotated[
     bool,
@@ -237,145 +184,105 @@ NoProgressOpt = Annotated[
 ]
 
 
-def _resolve_title(value: str | None) -> str:
-    """把 --title 的命令行值收敛成最终 <title>。
+def _check_paths(config, source_dir: Path) -> None:
+    """校验配置里指向本地文件的路径，把问题在开写之前一次说清。
 
-    目录模式与单文件模式必须共用同一个默认值。typer 把默认值交给 click
-    之后，未显式传 --title 时透传进来的不总是签名里写的那个串（click 会
-    拿参数名的展示值兜底，实测出现 "Document"），于是同一份 Markdown 在
-    两种模式下会渲染出不同的 <title>。两条分支都在构造 RenderOptions 时
-    过一遍这里，而不是在调用传参处兜——后者会被 _convert_dir 内部的
-    RenderOptions 用形参重新覆盖。
+    只查 styles：output 的嵌套问题由 batch 层判断（它才知道 recursive 语义），
+    这里不重复。
     """
-    if value is None or not value.strip():
-        return DEFAULT_TITLE
-    return value
+    problems: list[str] = []
+    for item in config.styles:
+        if item.startswith(("http://", "https://")):
+            continue
+        path = Path(item)
+        if not path.exists():
+            problems.append(f"styles 里的 {path} 不存在")
+        elif not path.is_file():
+            problems.append(f"styles 里的 {path} 不是文件")
+    if problems:
+        raise ConfigError("；".join(problems))
 
 
-def _resolve_highlight(value: str | None) -> str | None:
-    """把 --highlight 的命令行值翻译成 RenderOptions.highlight。
+def _config_search_ceiling() -> Path:
+    """配置查找的上限目录，仅由测试环境变量 MD2HTML_TEST_CEILING 指定。
 
-    ``none`` / ``off`` / ``false``（大小写不敏感）都表示关闭高亮——
-    用户不该为了关掉一个功能去翻源码找 None 怎么传。其余值原样透传：
-    未登记的主题名也放行，hljs 按文件名取样式表，拼错最多 404 变成
-    无配色纯文本，不值得为它报错中断整次转换。
+    正常使用时恒为 None（一路找到文件系统根）。存在的原因是测试必须能
+    把查找范围关进 tmp_path，否则在开发者机器上会读到更上层的真实配置。
     """
-    if value is None:
-        return DEFAULT_THEME
-    if value.strip().lower() in {"none", "off", "false", "no"}:
-        return None
-    return value
+    raw = os.environ.get("MD2HTML_TEST_CEILING")
+    return Path(raw) if raw else None
 
 
-_DIR_INPUT_DOC = """
-    输入可以是一个 .md 文件、一个目录，或 - （从标准输入读）。
+def _derive_title(source_dir: Path) -> str:
+    """页面 <title> 取源目录名，而不是固定的 "Converted Document"。
 
-    传目录时进入目录模式：非递归处理其中的 .md / .markdown，转成同名 .html
-    放进输出目录，并带进度条；此时 -o 指的是输出目录，省略则写回输入目录。
-"""
+    所有页面共用一个名字对笔记站毫无意义；用目录名（通常就是仓库名）
+    能让浏览器标签页与书签分辨出这是哪个站。
+    目录名取不到时用 DEFAULT_DOC_TITLE 兜底——只有文件系统根这类边缘情形
+    会走到，正常仓库目录恒有名字。
+    """
+    name = source_dir.resolve().name
+    return name or DEFAULT_DOC_TITLE
 
-@app.command("convert")
-def convert_cmd(
+
+@app.command("build")
+def build_cmd(
     ctx: typer.Context,
-    input: InputArg,
-    output: OutputOpt = None,
-    full: FullOpt = False,
-    escape_html: EscapeOpt = False,
-    hard_wrap: HardWrapOpt = False,
-    title: TitleOpt = DEFAULT_TITLE,
-    style: StyleOpt = None,
-    style_sheets: SheetsOpt = None,
-    highlight: HighlightOpt = "github-dark",
+    input: InputArg = Path("."),
     no_progress: NoProgressOpt = False,
 ) -> None:
-    """把 Markdown 转成 HTML；输入是目录时批量转换其中的 .md 文件。
-""" + _DIR_INPUT_DOC + """
+    """把源目录里的 Markdown 批量转成 HTML，写进配置指定的输出目录。
+
+    渲染选项（output / highlight / styles / escape_html / hard_wrap /
+    recursive）一律从 md2html.toml 读取；配置文件从源目录起逐级向上查找。
     始终启用：GFM（表格/任务列表/脚注/删除线）、Obsidian Callout、
     Mermaid 代码块、KaTeX 公式，并注入对应的前端资源。
+
+    $ md2html build                # 在当前仓库下构建
+    $ md2html build notes          # 指定子目录
     """
-    if input != "-" and Path(input).is_dir():
-        _convert_dir(
-            ctx,
-            Path(input),
-            output_dir=output,
-            full=full,
-            escape_html=escape_html,
-            hard_wrap=hard_wrap,
-            title=title,
-            style=style,
-            style_sheets=style_sheets,
-            highlight=highlight,
-            no_progress=no_progress,
+    source_dir = Path(input)
+    if source_dir.is_file():
+        typer.echo(
+            f"error: {source_dir} 是文件，但 build 只接受目录。"
+            "把这篇笔记所在目录作为输入即可（会一并转该目录下的其他 Markdown）",
+            err=True,
         )
-        return
+        raise typer.Exit(code=2)
+    try:
+        config_path = find_config(source_dir, stop_at=_config_search_ceiling())
+        config = load_config(config_path)
+    except ConfigError as exc:
+        log.error("配置不可用: %s", exc)
+        typer.echo(f"error: 配置有误 —— {exc}", err=True)
+        raise typer.Exit(code=2) from None
 
-    log.debug("convert 开始: input=%s output=%s full=%s", input, output, full)
-    text = _read_input(input)
-    log.debug("输入读取完成: %d 字符", len(text))
+    # 配置里的路径/开关在使用前就要成立。放到转换中途才失败，会让用户拿到
+    # 一批已产出、一批缺失的半成品目录，还得先清理再重跑。
+    # 默认配置下的 output 要以实际源目录为基准（见 Config.with_source）
+    config = config.with_source(source_dir)
+    try:
+        _check_paths(config, source_dir)
+    except ConfigError as exc:
+        log.error("配置路径不可用: %s", exc)
+        typer.echo(f"error: 配置有误 —— {exc}", err=True)
+        raise typer.Exit(code=2) from None
 
-    options = RenderOptions(
-        escape=escape_html,
-        hard_wrap=hard_wrap,
-        full_document=full,
-        title=_resolve_title(title),
-        styles=style or [],
-        sheets=tuple(str(p) for p in (style_sheets or [])),
-        highlight=_resolve_highlight(highlight),
-    )
-    html = convert(text, options)
     log.info(
-        "转换完成: %s -> %s（%d 字符 -> %d 字节，%s）",
-        input,
-        output or "<stdout>",
-        len(text),
-        len(html.encode("utf-8")),
-        "完整文档" if full else "片段",
+        "build: 源目录 %s → 输出 %s（配置 %s，recursive=%s）",
+        source_dir, config.output, config_path or "默认", config.recursive,
     )
-
-    if output is None:
-        # 产物走 stdout，日志一律 stderr，所以重定向不会把日志混进 HTML。
-        typer.echo(html, nl=False)
-        _note_log_path(ctx)
-        return
-
-    output.write_text(html, encoding="utf-8")
-    typer.echo(f"written: {output} ({len(html.encode('utf-8'))} bytes")
-    log.debug("已写出: %s", output)
-    _note_log_path(ctx)
-
-
-def _convert_dir(
-    ctx: typer.Context,
-    input_dir: Path,
-    output_dir: Path | None,
-    full: bool,
-    escape_html: bool,
-    hard_wrap: bool,
-    title: str,
-    style: list[str] | None,
-    style_sheets: list[Path] | None,
-    highlight: str | None,
-    no_progress: bool,
-) -> None:
-    """目录分支：非递归转顶层 .md 为同名 .html。
-
-    由 convert 在输入路径是目录时分流过来，不单独注册成命令。
-    只处理顶层文件：子目录与其他后缀一律跳过并汇总。单个文件失败不影响
-    同批其他文件，失败的文件不会在输出目录留下产物。
-    """
-    # -o 省略时写回输入目录本身。
-    target_dir = output_dir if output_dir is not None else input_dir
     log.debug(
-        "目录模式: input_dir=%s output_dir=%s full=%s", input_dir, target_dir, full
+        "build 开始: source=%s config=%s output=%s recursive=%s",
+        source_dir, config_path, config.output, config.recursive,
     )
+
     options = RenderOptions(
-        escape=escape_html,
-        hard_wrap=hard_wrap,
-        full_document=full,
-        title=_resolve_title(title),
-        styles=style or [],
-        sheets=tuple(str(p) for p in (style_sheets or [])),
-        highlight=_resolve_highlight(highlight),
+        escape=config.escape_html,
+        hard_wrap=config.hard_wrap,
+        title=_derive_title(source_dir),
+        styles=config.styles,
+        highlight=config.highlight,
     )
 
     # --quiet 时顺带关掉进度条：用户明确要求安静，画条与之矛盾。
@@ -384,7 +291,11 @@ def _convert_dir(
 
     try:
         outcome = convert_directory(
-            input_dir, target_dir, options, progress=progress
+            source_dir,
+            config.output,
+            options,
+            recursive=config.recursive,
+            progress=progress,
         )
     except ValueError as exc:
         log.error("目录参数无效: %s", exc)
@@ -392,11 +303,10 @@ def _convert_dir(
         raise typer.Exit(code=2) from None
 
     progress.close()
-    _report(outcome, target_dir)
+    _report(outcome, config.output, config_path)
     _note_log_path(ctx)
 
-    # 与单文件模式对齐：有文件转换失败则退出 1（参数错误才是 2）。
-    # 早先版本漏了这一步，坏文件只报错却仍以 0 退出，CI 无法感知失败。
+    # 有文件转换失败则退出 1（参数与配置错误才是 2），CI 靠这个感知失败。
     if outcome.failed_count:
         raise typer.Exit(code=1)
 
@@ -417,12 +327,12 @@ def _note_log_path(ctx: typer.Context) -> None:
     typer.echo(f"log: {path}", err=True)
 
 
-def _report(outcome, output_dir: Path) -> None:
+def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
     """把一批结果汇总到控制台。措辞随跳过项变化，不说没发生的跳过。"""
     ok = len(outcome.succeeded)
     bad = outcome.failed_count
     if ok == 0 and bad == 0:
-        typer.echo(f"nothing to convert: 目录里没有 .md 文件（输出目录 {output_dir} 未改动）")
+        typer.echo(f"nothing to convert: 目录里没有 Markdown 文件（输出目录 {output_dir} 未改动）")
         return
 
     typer.echo(f"written: {ok} 个文件 -> {output_dir}")
@@ -431,11 +341,14 @@ def _report(outcome, output_dir: Path) -> None:
 
     notes: list[str] = []
     if outcome.skipped_dirs:
-        notes.append(f"{outcome.skipped_dirs} 个子目录（非递归）")
+        notes.append(f"{outcome.skipped_dirs} 个子目录（recursive=false，未开启递归）")
     if outcome.skipped_files:
         notes.append(f"{outcome.skipped_files} 个非 .md 文件")
     if notes:
         typer.echo("skipped: " + "、".join(notes))
+
+    if config_path is None:
+        typer.echo("config: 未找到 md2html.toml，使用默认配置（output=dist）")
 
     if bad:
         typer.echo(f"done: 成功 {ok}，失败 {bad}（失败文件未产出 .html）", err=True)
@@ -459,25 +372,7 @@ def plugins_cmd(
     log.debug("plugins 列出完毕: 内置 %d 项，自研 %d 项", len(DEFAULT_PLUGINS), len(EXTENSIONS))
     _note_log_path(ctx)
 
+def main() -> None:
+    """控制台脚本入口（pyproject 的 [project.scripts] 指向这里）。"""
+    app()
 
-def _read_input(source: str) -> str:
-    if source == "-":
-        log.debug("从 stdin 读取")
-        return sys.stdin.read()
-    path = Path(source)
-    if not path.exists():
-        log.error("输入文件不存在: %s", path)
-        typer.echo(f"error: 找不到输入文件 {path}", err=True)
-        raise typer.Exit(code=2)
-    if not path.is_file():
-        log.error("输入不是普通文件: %s", path)
-        typer.echo(f"error: {path} 不是普通文件", err=True)
-        raise typer.Exit(code=2)
-    try:
-        return path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        # 与"文件不存在"同一处理规格：日志层记一行，控制台一句干净报错，
-        # 退出码 2。不抛 traceback——非 UTF-8 是数据问题，不是程序缺陷。
-        log.error("输入不是合法 UTF-8: %s（%s）", path, exc)
-        typer.echo(f"error: {path} 不是合法 UTF-8 文本（{exc.reason}）", err=True)
-        raise typer.Exit(code=2) from None

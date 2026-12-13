@@ -61,14 +61,8 @@ def test_hard_wrap_inserts_br():
     assert "<br" not in plain
 
 
-def test_fragment_has_no_html_shell():
-    html = convert("# hi")
-    assert "<!DOCTYPE html>" not in html
-    assert "<body>" not in html
-
-
-def test_full_document_is_wellformed_shell():
-    html = convert("# hi", RenderOptions(full_document=True, title="我的文档"))
+def test_document_is_wellformed_shell():
+    html = convert("# hi", RenderOptions(title="我的文档"))
     assert html.startswith("<!DOCTYPE html>")
     assert "<title>我的文档</title>" in html
     assert "<h1>hi</h1>" in html

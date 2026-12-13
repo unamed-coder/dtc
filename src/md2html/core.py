@@ -8,10 +8,6 @@
 
 from __future__ import annotations
 
-#: <title> 的默认值。CLI 与 RenderOptions 共用它，保证同一份 Markdown 无论
-#: 走命令行还是直接调 convert()，渲染出的 <title> 完全一致。
-DEFAULT_TITLE = "Document"
-
 from dataclasses import dataclass
 from typing import Callable
 
@@ -24,6 +20,10 @@ from .plugins.math import math
 from .plugins.mermaid import mermaid
 
 log = get_logger("core")
+
+#: <title> 的默认值。CLI 与 RenderOptions 共用它，保证同一份 Markdown 无论
+#: 走命令行还是直接调 convert()，渲染出的 <title> 完全一致。
+DEFAULT_DOC_TITLE = "Converted Document"
 
 #: 默认代码高亮主题（highlight.js 主题名）。必须与 assets 里的缺省一致。
 DEFAULT_THEME = "github-dark"
@@ -59,10 +59,8 @@ class RenderOptions:
     escape: bool = False
     #: 单个换行是否直接变成 <br>
     hard_wrap: bool = False
-    #: 输出完整 HTML5 文档，而不只是片段
-    full_document: bool = False
     #: <title>
-    title: str = DEFAULT_TITLE
+    title: str = DEFAULT_DOC_TITLE
     #: `--style` 传进来的附加样式表：内置主题名或本地路径
     styles: tuple[str, ...] = ()
     #: 与 styles 的区别：只认本地文件、只内联，不会把名字当内置主题或 URL。
@@ -103,40 +101,21 @@ def create_converter(options: RenderOptions):
 
 
 def convert(src: str, options: RenderOptions | None = None) -> str:
-    """把 Markdown 文本转成 HTML 片段或完整文档。
+    """把 Markdown 文本转成一个完整的 HTML5 页面。
 
-    这是本包对外的主入口：core 负责转换，是否包成整页由
-    ``options.full_document`` 决定。前端资源一律注入（含高亮的 CDN 与主题），
-    页面与片段同样对待，保证「存成 .html 双击即所见」。
+    这是本包对外的主入口。产物恒为完整文档——本工具的定位是「把笔记发布
+    成可打开的页面」，片段模式没有对应场景，留着只会让两处代码路径需要
+    同步维护。前端资源一律注入（高亮的 CDN 与主题），保证
+    「存成 .html 双击即所见」。
     """
     opts = options or RenderOptions()
     md = create_converter(opts)
     body = md(src)
     log.debug(
-        "转换完成: %d 字符 -> %d 字符, full=%s, title=%r, styles=%d, sheets=%d",
-        len(src), len(body), opts.full_document, opts.title,
-        len(opts.styles), len(opts.sheets),
+        "转换完成: %d 字符 -> %d 字符, title=%r, styles=%d, sheets=%d",
+        len(src), len(body), opts.title, len(opts.styles), len(opts.sheets),
     )
-    if not opts.full_document:
-        return _inject_fragment(body, opts)
     return wrap_document(body, opts.title, opts)
-
-
-def _inject_fragment(body: str, options: RenderOptions) -> str:
-    """片段模式也附带前端资源，保持「存成 .html 双击即渲染」。
-
-    没有 <html> 可挂，就把 style/link 放在片段最前、引导脚本放在最后。
-    浏览器对 body 外的 <link>/<style>/<script> 容错良好。
-    """
-    head = build_head(
-        styles=options.styles,
-        sheets=options.sheets,
-        highlight_theme=options.highlight,
-    )
-    tail = build_tail()
-    # CSS 全部规则收在 .md2html 下（见 assets.SCOPE_CLASS），片段没有外层节点
-    # 可挂，就自己裹一层。少了它调色板变量全部失效，callout 会没有颜色。
-    return f"{head}{_scope(body)}{tail}"
 
 
 def wrap_document(body: str, title: str, options: RenderOptions | None = None) -> str:
@@ -155,7 +134,7 @@ def wrap_document(body: str, title: str, options: RenderOptions | None = None) -
         if opts
         else ""
     )
-    tail = build_tail() if opts else ""
+    tail = build_tail(highlight=opts.highlight if opts else DEFAULT_THEME) if opts else ""
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'

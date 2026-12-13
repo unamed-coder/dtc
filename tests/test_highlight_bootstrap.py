@@ -90,6 +90,6 @@ def test_unknown_language_still_matches_selector():
     )
 
 
-def test_bootstrap_injected_in_full_mode():
-    html = convert("# t\n```\nx\n```\n", RenderOptions(full_document=True))
+def test_bootstrap_injected():
+    html = convert("# t\n```\nx\n```\n", RenderOptions())
     assert _selector() in html

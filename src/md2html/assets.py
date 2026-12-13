@@ -358,9 +358,17 @@ def build_head(
     return "".join(parts)
 
 
-def build_tail() -> str:
+def build_tail(*, highlight: str | None = DEFAULT_HIGHLIGHT_THEME) -> str:
     """拼出要放在 </body> 前的引导脚本：KaTeX 排版 + Mermaid 画图 + 代码高亮。
 
     顺序无所谓：三者操作互不重叠的节点（.math / div.mermaid / pre>code）。
+
+    ``highlight=None`` 时不产出高亮引导脚本。这不是省几行字节的问题：
+    那段脚本会去查 window.hljs，而关闭高亮时 head 里没有 highlight.js，
+    于是每个页面打开都会在控制台留一条「highlight.js 未加载」的警告——
+    用户明明主动关掉了高亮，却被告知检查 CDN 是否可达，属于误导。
     """
-    return katex_bootstrap() + mermaid_bootstrap() + highlight_bootstrap()
+    tail = katex_bootstrap() + mermaid_bootstrap()
+    if highlight is not None:
+        tail += highlight_bootstrap()
+    return tail

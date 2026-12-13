@@ -1,7 +1,7 @@
 [project]
 name = "md2html"
 version = "0.1.0"
-description = "Add your description here"
+description = "把 Markdown 笔记仓库批量发布成静态 HTML 站点的命令行工具"
 readme = "README.md"
 authors = [
     { name = "sandbox", email = "sandbox@local" }

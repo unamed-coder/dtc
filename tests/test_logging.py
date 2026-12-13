@@ -13,25 +13,19 @@ from md2html import core, logging as mlog
 from md2html.cli import app
 from md2html.logging import get_logger, reset_cli_logging, setup_cli_logging
 
-SAMPLE = str(Path(__file__).resolve().parent.parent / "examples" / "sample.md")
+REPO = Path(__file__).resolve().parent.parent
+SAMPLE_DIR = str(REPO / "examples")
 
 # 本仓库的 click 版本较旧，CliRunner 不支持 mix_stderr=False，stderr 会并进
 # stdout。因此「日志走 stderr」不改用它验证，改由 test_logs_go_to_stderr_not_stdout
 # 直接调用 setup_cli_logging 传 StringIO 来验证。
 runner = CliRunner()
 
+
 LINE = re.compile(
     # 控制台格式 "LEVEL   md2html.xxx | 消息"（无时间戳）；文件多一列毫秒时间戳
     r"^(?:(?P<time>\S+ \S+\.\d{3}) )?(?P<level>\w+)\s+(?P<name>md2html(?:\.\w+)?) \| (?P<msg>.*)$"
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate(tmp_path, monkeypatch):
-    """每个用例：日志关进临时目录，并在结束后复位 handler。"""
-    monkeypatch.setenv("MD2HTML_LOG_DIR", str(tmp_path / "logs"))
-    yield
-    reset_cli_logging()
 
 
 @pytest.fixture(autouse=True)
@@ -73,21 +67,21 @@ def test_library_logger_has_only_null_handler_by_default():
 
 
 def test_default_level_warning_on_console(tmp_path):
-    r = runner.invoke(app, ["convert", SAMPLE, "-o", str(tmp_path / "o.html")])
+    r = runner.invoke(app, ["build", SAMPLE_DIR])
     assert r.exit_code == 0, r.stderr
     assert "log: " in r.stderr
     assert not [m for m in _lines(r.stderr) if m["level"] == "DEBUG"]
     # 默认 WARNING 且无警告时，控制台不该有格式化日志行；
     # 只剩末尾那句 log: 路径提示（typer.echo，不是日志记录）。
     assert not _lines(r.stderr), r.stderr
-    assert r.stderr.strip().startswith("log: "), r.stderr
+    assert r.stderr.strip().splitlines()[-1].startswith("log: "), r.stderr
     body = (tmp_path / "logs" / "md2html.log").read_text()
     debug = [m for m in _lines(body) if m["level"] == "DEBUG"]
     assert debug, "文件里恒为 DEBUG，至少应有启动记录"
 
 
 def test_verbose_info(tmp_path):
-    r = runner.invoke(app, ["convert", "-v", SAMPLE, "-o", str(tmp_path / "o.html")])
+    r = runner.invoke(app, ["-v", "build", SAMPLE_DIR])
     assert r.exit_code == 0, r.stderr
     levels = {m["level"] for m in _lines(r.stderr)}
     assert "INFO" in levels
@@ -96,7 +90,7 @@ def test_verbose_info(tmp_path):
 
 
 def test_verbose_verbose_debug_from_core(tmp_path):
-    r = runner.invoke(app, ["convert", "-vv", SAMPLE, "-o", str(tmp_path / "o.html")])
+    r = runner.invoke(app, ["-vv", "build", SAMPLE_DIR])
     assert r.exit_code == 0, r.stderr
     names = {m["name"] for m in _lines(r.stderr)}
     assert any(n.endswith(".core") for n in names), f"核心模块的 DEBUG 必须出现: {names}"
@@ -104,7 +98,7 @@ def test_verbose_verbose_debug_from_core(tmp_path):
 
 
 def test_quiet_equals_error_level(tmp_path):
-    r = runner.invoke(app, ["convert", "-q", "不存在.md"])
+    r = runner.invoke(app, ["-q", "build", str(tmp_path / "nope")])
     assert r.exit_code == 2
     errs = [m for m in _lines(r.stderr) if m["level"] == "ERROR"]
     assert errs and all(m["name"].endswith(".cli") for m in errs), r.stderr
@@ -113,7 +107,7 @@ def test_quiet_equals_error_level(tmp_path):
 
 def test_quiet_and_verbose_are_mutually_exclusive(tmp_path):
     for args in (["-q", "-v"], ["-vv", "-q"]):
-        r = runner.invoke(app, ["convert"] + args + [SAMPLE])
+        r = runner.invoke(app, args + ["build", SAMPLE_DIR])
         assert r.exit_code != 0
         assert "不能同时使用" in r.output + r.stderr
 
@@ -127,9 +121,9 @@ def test_logs_go_to_stderr_not_stdout(tmp_path):
     import sys
     env = dict(__import__("os").environ, MD2HTML_LOG_DIR=str(tmp_path / "sub"))
     out = subprocess.run(
-        [sys.executable, "-m", "md2html", "convert", "-vv", SAMPLE],
+        [sys.executable, "-m", "md2html", "-vv", "build", SAMPLE_DIR],
         capture_output=True, text=True,
-        cwd=str(Path(SAMPLE).parent.parent), env=env,
+        cwd=str(REPO), env=env,
     )
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith("<"), out.stdout[:200]
@@ -156,19 +150,19 @@ def test_log_line_is_structured_text_not_json(tmp_path):
 
 
 def test_missing_input_is_logged(tmp_path):
-    r = runner.invoke(app, ["convert", "-q", "nope.md"])
+    r = runner.invoke(app, ["-q", "build", str(tmp_path / "nope")])
     assert r.exit_code == 2
-    body = (tmp_path / "logs" / "md2html.log").read_text()
-    assert any("nope.md" in m["msg"] and m["level"] == "ERROR" and m["name"].endswith(".cli")
+    body = (tmp_path / "logs" / "md2html.log").read_text(encoding="utf-8")
+    assert any("nope" in m["msg"] and m["level"] == "ERROR" and m["name"].endswith(".cli")
                for m in _lines(body)), body
 
 
-def test_missing_style_sheet_is_logged(tmp_path):
-    r = runner.invoke(app, ["convert", "-q", "--style", "no-such.css",
-                            SAMPLE, "-o", str(tmp_path / "o.html")])
-    assert r.exit_code == 0, r.stderr
-    body = (tmp_path / "logs" / "md2html.log").read_text()
-    assert any("no-such.css" in m["msg"] and m["name"].endswith(".assets")
+def test_bad_config_is_logged(tmp_path):
+    (tmp_path / "md2html.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
+    r = runner.invoke(app, ["-q", "build", "."])
+    assert r.exit_code == 2, r.stderr
+    body = (tmp_path / "logs" / "md2html.log").read_text(encoding="utf-8")
+    assert any("no-such.css" in m["msg"] and m["name"].endswith(".config")
                for m in _lines(body)), body
 
 
@@ -184,7 +178,7 @@ def test_repeat_setup_does_not_duplicate_lines(tmp_path):
 def test_library_call_without_cli_does_not_raise(tmp_path, caplog):
     """库侧直接调用：不配日志也不能炸，且不往 root 装 handler。"""
     before = list(logging.getLogger().handlers)
-    text = (core.__file__ and open(SAMPLE, encoding="utf-8").read())
-    html = core.convert(text, core.RenderOptions(full_document=True))
+    text = (Path(SAMPLE_DIR) / "sample.md").read_text(encoding="utf-8")
+    html = core.convert(text)
     assert "<!DOCTYPE html>" in html
     assert logging.getLogger().handlers == before

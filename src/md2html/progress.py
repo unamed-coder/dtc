@@ -108,7 +108,7 @@ class LogProgress:
     def add_task(self, description: str, total: int | None = None) -> TaskID:
         if total is not None:
             self._total = total
-        log.info("开始批量转换：共 %d 个文件", self._total)
+        log.debug("开始批量转换：共 %d 个文件", self._total)
         return TaskID(0)
 
     def update(self, task: TaskID, **kwargs) -> None:  # noqa: D102

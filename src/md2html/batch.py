@@ -1,12 +1,13 @@
-"""目录批量转换：把一个目录下的顶层 .md 非递归转成同名 .html。
+"""目录批量转换：把一个目录下的 .md 转成同名 .html，产物落在另一个目录。
 
-与单文件模式（convert）的分工：convert 面向"一个输入、产物上 stdout 或
-指定路径"，本模块面向"一批输入、产物落在另一个目录"。渲染本身完全复用
-core.convert，这里只负责遍历、命名、写出与失败隔离。
+渲染本身完全复用 core.convert，本模块只负责遍历、命名、写出与失败隔离。
 
 设计取舍：
-- 非递归。子目录不是"文件"，按跳过处理并记 DEBUG，不悄悄钻进去——
-  用户说"目录下的 .md"时，递归与否的结果差异很大，宁可少做也不猜。
+- 递归与否由配置决定（recursive）。非递归时子目录按跳过计数并记 DEBUG，
+  不悄悄钻进去——用户说"目录下的 .md"时，递归与否的结果差异很大，
+  宁可少做也不猜。
+- 递归时保留目录结构：a/b.md 落到 out/a/b.html，并且天然不会与输出目录
+  打架，因为输出目录默认在源目录之外（dist/）。
 - 失败隔离。单个文件坏掉不影响同批其他文件，最后统一汇总；产物用
   "先写同目录临时文件、再 os.replace 改名"的方式落地，失败的文件在
   输出目录里不留任何痕迹，避免半截 HTML 被误当成功产物。
@@ -35,8 +36,11 @@ class BatchOutcome:
     """一批目录转换的结果。供 CLI 决定退出码与汇总措辞。"""
 
     succeeded: list[Path] = field(default_factory=list)
+    #: (源文件, 失败原因)。源文件是绝对路径，便于对照排查
     failed: list[tuple[Path, str]] = field(default_factory=list)
+    #: 非递归模式下遇到的子目录数
     skipped_dirs: int = 0
+    #: 非 .md、非常规文件等被跳过的文件数
     skipped_files: int = 0
 
     @property
@@ -53,18 +57,28 @@ def is_markdown(path: Path) -> bool:
     return path.suffix.lower() in MD_SUFFIXES
 
 
-def plan_targets(input_dir: Path, output_dir: Path) -> tuple[list[tuple[Path, Path]], int, int]:
+def plan_targets(
+    input_dir: Path,
+    output_dir: Path,
+    *,
+    recursive: bool = False,
+) -> tuple[list[tuple[Path, Path]], int, int]:
     """列出本批要转换的 (源文件, 目标文件) 对，以及跳过的子目录/文件数。
 
-    只用 sorted 遍历顶层，不做任何 IO 之外的副作用，方便测试单独校验命名。
+    只遍历、不写盘，方便测试单独校验命名与跳过计数。遍历结果按源文件路径
+    排序，保证多平台下产物顺序与日志顺序稳定。
+
+    ``recursive=True`` 时递归收集并保留相对目录结构；此时不会有子目录被
+    跳过，skipped_dirs 恒为 0。
     """
     pairs: list[tuple[Path, Path]] = []
     skipped_dirs = 0
     skipped_files = 0
-    for entry in sorted(input_dir.iterdir(), key=lambda p: p.name):
+    for entry in sorted(input_dir.rglob("*") if recursive else input_dir.iterdir()):
         if entry.is_dir():
-            skipped_dirs += 1
-            log.debug("跳过子目录（非递归）: %s", entry)
+            if not recursive:
+                skipped_dirs += 1
+                log.debug("跳过子目录（非递归）: %s", entry)
             continue
         if not entry.is_file():
             # 符号链接指向不存在目标、FIFO、socket 等：不是可读取的常规文件
@@ -75,8 +89,19 @@ def plan_targets(input_dir: Path, output_dir: Path) -> tuple[list[tuple[Path, Pa
             skipped_files += 1
             log.debug("跳过非 Markdown 文件: %s", entry)
             continue
-        pairs.append((entry, output_dir / (entry.stem + HTML_SUFFIX)))
+        rel = entry.relative_to(input_dir)
+        # 换后缀只动最后一段，中间的子目录原样保留
+        pairs.append((entry, output_dir / rel.with_name(rel.stem + HTML_SUFFIX)))
+    pairs.sort(key=lambda pair: pair[0])
     return pairs, skipped_dirs, skipped_files
+
+def _is_inside(child: Path, parent: Path) -> bool:
+    """child 是否位于 parent 之内（相等也算在内）。"""
+    try:
+        child.relative_to(parent)
+    except ValueError:
+        return False
+    return True
 
 
 def _atomic_write_text(target: Path, text: str) -> None:
@@ -99,23 +124,40 @@ def convert_directory(
     output_dir: Path,
     options: core.RenderOptions,
     *,
+    recursive: bool = False,
     progress=None,
 ) -> BatchOutcome:
-    """把 input_dir 顶层的 .md 全部转成同名 .html 写进 output_dir。
+    """把 input_dir 下的 .md 全部转成同名 .html 写进 output_dir。
 
+    recursive=False 只处理顶层；True 则递归并保留目录结构。
     progress 传入一个有 .advance(task) / .update(task, **kw) 的进度对象时，
     会逐文件推进；为 None 则完全不产生进度输出（供测试与库调用）。
 
     单个文件失败只记录并继续，不抛出；目录本身不可用（不存在/不是目录/
-    无法遍历）才抛 ValueError，由 CLI 转成退出码 2。
+    无法遍历）、或递归模式下输出目录落在源目录之内才抛 ValueError，
+    由 CLI 转成退出码 2。
     """
     if not input_dir.exists():
         raise ValueError(f"输入目录不存在: {input_dir}")
     if not input_dir.is_dir():
         raise ValueError(f"输入不是目录: {input_dir}")
+    # 只挡真正会出事的组合：递归 + 输出落在源目录之内（含源目录本身）。
+    # 此时 rglob 会把刚写出的 .html 之外的东西反复扫到——.html 虽不匹配的
+    # MD_SUFFIXES，但每一次新增子目录都会被再次遍历，产物与源码也无法区分。
+    # 非递归模式下输出在源内是安全的（顶层 .md 集合在开写前就已确定），
+    # 且「原地发布」正是常见用法，不该一并禁掉。
+    # 用 unresolved 比较：output 若经符号链接指回源目录内部，照样要挡住
+    if recursive and _is_inside(output_dir, input_dir):
+        raise ValueError(
+            f"recursive=true 时输出目录不能位于源目录之内：{output_dir} 在 {input_dir} 里。"
+            "递归会把产物一并扫进来。请把 output 指向源目录之外"
+            "（默认 dist 与源同级即满足），或改用 recursive=false 原地发布。"
+        )
 
     outcome = BatchOutcome()
-    pairs, outcome.skipped_dirs, outcome.skipped_files = plan_targets(input_dir, output_dir)
+    pairs, outcome.skipped_dirs, outcome.skipped_files = plan_targets(
+        input_dir, output_dir, recursive=recursive
+    )
 
     if not pairs:
         # 先判空再建目录：空输入不该在磁盘上留下一个凭空出现的空目录，
@@ -124,7 +166,7 @@ def convert_directory(
         return outcome
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    log.debug("输出目录就绪: %s", output_dir)
+    log.debug("输出目录就绪: %s（recursive=%s）", output_dir, recursive)
 
     task = progress.add_task("转换", total=len(pairs)) if progress is not None else None
     for src, dst in pairs:
@@ -144,6 +186,8 @@ def convert_directory(
             log.warning("跳过（转换失败）%s: %s", src, reason)
         else:
             try:
+                # 递归模式下目标可能落在尚未创建的子目录里
+                dst.parent.mkdir(parents=True, exist_ok=True)
                 _atomic_write_text(dst, html)
             except OSError as exc:
                 reason = f"{type(exc).__name__}: {exc}"

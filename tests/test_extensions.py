@@ -373,7 +373,7 @@ def test_callout_has_color_in_browser():
     if not chrome:
         pytest.skip("无 Chrome，跳过计算样式校验")
 
-    html = convert("> [!warning] 注意\n> 内容\n", RenderOptions(full_document=True))
+    html = convert("> [!warning] 注意\n> 内容\n", RenderOptions())
     with tempfile.NamedTemporaryFile(suffix=".html", delete=False, mode="w", encoding="utf-8") as f:
         f.write(html)
         path = f.name
