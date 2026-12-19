@@ -55,6 +55,12 @@ DEFAULTS: dict[str, Any] = {
     "ignore": [],
 }
 
+#: 其它子命令专属的字段。build 只把它们当作「合法名字」放行，不解析、
+#: 不校验类型、也不带进 Config；由对应子命令自己宽松读取。
+#: 这样 diagnose 的排除清单不会污染 build 的配置面，反过来 build 的严格
+#: 校验（未知字段报错）也不会因为多写一个 diagnose 字段就误伤。
+OTHER_FIELDS: frozenset[str] = frozenset({"diagnose_exclude"})
+
 
 class ConfigError(Exception):
     """配置文件有问题（语法错、未知字段、类型错）。消息直接可上控制台。"""
@@ -163,6 +169,8 @@ def load_config(path: Path | None) -> Config:
     _check_unknown(raw, path)
     values = dict(DEFAULTS)
     for key, value in raw.items():
+        if key in OTHER_FIELDS:
+            continue
         _check_type(key, value, path)
         values[key] = value
 
@@ -186,7 +194,7 @@ def load_config(path: Path | None) -> Config:
 
 def _check_unknown(raw: dict, path: Path) -> None:
     """未知字段报错，并给出建议——拼错名字时「你是不是想写 X」最省时间。"""
-    unknown = [k for k in raw if k not in FIELDS]
+    unknown = [k for k in raw if k not in FIELDS and k not in OTHER_FIELDS]
     if not unknown:
         return
     details = []

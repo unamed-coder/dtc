@@ -1,4 +1,4 @@
-"""命令行入口：md2html build / md2html plugins。
+"""命令行入口：md2html build / diagnose / plugins。
 
 设计取舍：GFM 与三个自研扩展（Obsidian Callout / Mermaid / KaTeX）
 一律常开，不提供关闭开关；前端资源也总是注入，保证产物双击即渲染。
@@ -18,6 +18,7 @@ import typer
 from ._version import __version__
 from .batch import convert_directory
 from .config import ConfigError, find_config, load_config
+from .diagnose import check_repository, load_diagnose_excludes
 from .core import (
     DEFAULT_DOC_TITLE,
     DEFAULT_PLUGINS,
@@ -368,6 +369,61 @@ def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
     else:
         typer.echo(f"done: 全部 {ok} 个文件转换成功")
         log.info("批次结束：全部成功 %d 个", ok)
+
+
+@app.command("diagnose")
+def diagnose_cmd(
+    ctx: typer.Context,
+    input: InputArg = Path("."),
+) -> None:
+    """对日记仓库做结构健康检查，只报告、不改动任何文件。
+
+    约定布局：<录>/<时间号>.md 是短篇日记，<录>/<时间号>/<独立标题>.md
+    是标准日记。时间号形如 261220Sun（YYMMDDDOW，DOW 首字母大写）。
+
+    检查四项：根目录是否只有两位数字的「录」目录；录下的文件与文件夹
+    是否符合时间号命名；标准日记是否误用了时间号命名；以及任何未预期的
+    内容（多余文件、子目录、隐藏条目、符号链接）。根下的 md2html.toml 与
+    以 . 开头的版本控制设施不算日记内容，不参与检查。
+
+    md2html.toml 里可写 diagnose_exclude 指定不检查的路径（目录整棵跳过、
+    单文件跳过），与 build 的 ignore 互不影响；只读这一个键，配置其它地方
+    写错不影响体检。不关心渲染选项。
+
+    发现问题退出码 1（便于 CI 感知），结构健康退出码 0。
+
+    $ md2html diagnose            # 检查当前仓库
+    $ md2html diagnose notes      # 指定目录
+    """
+    root = Path(input)
+    excludes, warning = load_diagnose_excludes(
+        root, stop_at=_config_search_ceiling()
+    )
+    if warning:
+        # 非致命：配置坏不应挡住体检，但也不能悄悄不应用排除项
+        typer.echo(f"diagnose: {warning}", err=True)
+        log.warning("diagnose 排除项不可用: %s", warning)
+    report = check_repository(root, excludes=excludes)
+    log.info("diagnose: 源目录 %s（%s）", root, report.summary())
+
+    if report.ok:
+        typer.echo(f"diagnose: 结构健康（{report.summary()}），未发现问题")
+        if report.excluded:
+            typer.echo(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查")
+        _note_log_path(ctx)
+        return
+
+    typer.echo(
+        f"diagnose: 发现 {len(report.issues)} 处问题（{report.summary()}）",
+        err=True,
+    )
+    for issue in report.issues:
+        typer.echo(f"  {issue.rel.as_posix()} —— {issue.message}", err=True)
+    if report.excluded:
+        typer.echo(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查", err=True)
+    log.warning("diagnose 结束：%d 处问题", len(report.issues))
+    _note_log_path(ctx)
+    raise typer.Exit(code=1)
 
 
 @app.command("plugins")
