@@ -82,6 +82,42 @@ class RenderOptions:
         return tuple(EXTENSIONS)
 
 
+#: Frontmatter 的分隔行。判定口径必须与 frontmatter.parse_frontmatter 一致：
+#: 文档开头由 ``---`` 包裹的 YAML 块。诊断层负责校验它的内容，渲染层只负责
+#: 不把它当 Markdown 交给 mistune。
+_FRONTMATTER_DELIM = "---"
+
+
+def strip_frontmatter(text: str) -> str:
+    """去掉文档开头的 YAML Frontmatter，返回真正要渲染的正文。
+
+    为什么必须在解析前剥掉：mistune 会把开头的 ``---`` 当作分隔线
+    (``<hr>``)，紧接着的 ``key: value`` 行又会被结束处的 ``---`` 解释成
+    Setext 标题，于是 frontmatter 变成页面顶上一个大号 ``<h2>``，字段名
+    和值全部泄漏进产物。
+
+    判定与 :func:`dtc.frontmatter.parse_frontmatter` 保持同一套规则（去 BOM、
+    首行 ``---``、找结束行 ``---``），但这里**不解析 YAML**：渲染层不需要
+    知道字段是否合法，也不该因为 YAML 里写了花哨语法就改变正文。
+
+    找不到结束分隔行时整篇原样返回。此时它不是一块合法的 Frontmatter，
+    diagnose 会报「缺少结束的 --- 行」；渲染层若擅自吞掉开头，反而会把
+    一篇畸形笔记静默变成没有开头的文档，掩盖问题。
+    """
+    clean = text.lstrip("\ufeff")
+    # keepends=True 保留 CRLF 与末尾换行，不做任何换行符归一化
+    lines = clean.splitlines(keepends=True)
+    if not lines or lines[0].strip() != _FRONTMATTER_DELIM:
+        return text
+    for i in range(1, len(lines)):
+        if lines[i].strip() == _FRONTMATTER_DELIM:
+            body = "".join(lines[i + 1:])
+            log.debug("忽略 Frontmatter: 剥去 %d 字符，正文 %d 字符",
+                      len(clean) - len(body), len(body))
+            return body
+    return text
+
+
 def create_converter(options: RenderOptions):
     """构造一个可复用的 mistune Markdown 实例。
 
@@ -109,6 +145,9 @@ def convert(src: str, options: RenderOptions | None = None) -> str:
     「存成 .html 双击即所见」。
     """
     opts = options or RenderOptions()
+    # Frontmatter 是笔记的元数据，不属于要发布的正文；在交给 mistune 之前
+    # 整块丢掉。字段校验是 diagnose 的职责，两者互不影响。
+    src = strip_frontmatter(src)
     md = create_converter(opts)
     body = md(src)
     log.debug(
