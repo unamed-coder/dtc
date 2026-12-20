@@ -4,11 +4,11 @@
  * 因此同一份 Markdown 在 Obsidian 与本工具产物里观感一致，
  * 用户也可以直接把自己的 Obsidian 主题 CSS 覆盖上来。
  *
- * 作用域统一收在 .md2html 下，避免注入已有页面时污染全局。
+ * 作用域统一收在 .dtc 下，避免注入已有页面时污染全局。
  * 调色板用 light-dark() 跟随系统深浅色；Obsidian 里是 #222 系文字 / #fff 背景。
  */
 
-.md2html {
+.dtc {
   /* ---- Obsidian 调色板（深色模式取 Obsidian 深色主题的对应值）---- */
   --color-blue: #086ddd;
   --color-cyan: #00bfbc;
@@ -56,7 +56,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .md2html {
+  .dtc {
     --color-blue: #82b1ff;
     --color-cyan: #4ee6e3;
     --color-green: #5fd68b;
@@ -70,8 +70,8 @@
 
 /* ---------- 主体：与 Obsidian .callout 一一对应 ---------- */
 
-.md2html .callout,
-.md2html details.callout {
+.dtc .callout,
+.dtc details.callout {
   --callout-color: var(--callout-default);
   --callout-icon: lucide-pencil;
 
@@ -87,75 +87,75 @@
 }
 
 /* 每个类型的色板映射。Obsidian 用 [data-callout=xxx] 属性选择器，这里照抄。 */
-.md2html .callout[data-callout="abstract"],
-.md2html .callout[data-callout="summary"],
-.md2html .callout[data-callout="tldr"] {
+.dtc .callout[data-callout="abstract"],
+.dtc .callout[data-callout="summary"],
+.dtc .callout[data-callout="tldr"] {
   --callout-color: var(--callout-summary);
   --callout-icon: lucide-clipboard-list;
 }
-.md2html .callout[data-callout="info"] {
+.dtc .callout[data-callout="info"] {
   --callout-color: var(--callout-info);
   --callout-icon: lucide-info;
 }
-.md2html .callout[data-callout="todo"] {
+.dtc .callout[data-callout="todo"] {
   --callout-color: var(--callout-todo);
   --callout-icon: lucide-check-circle-2;
 }
-.md2html .callout[data-callout="important"] {
+.dtc .callout[data-callout="important"] {
   --callout-color: var(--callout-important);
   --callout-icon: lucide-flame;
 }
-.md2html .callout[data-callout="tip"],
-.md2html .callout[data-callout="hint"] {
+.dtc .callout[data-callout="tip"],
+.dtc .callout[data-callout="hint"] {
   --callout-color: var(--callout-tip);
   --callout-icon: lucide-flame;
 }
-.md2html .callout[data-callout="check"],
-.md2html .callout[data-callout="done"],
-.md2html .callout[data-callout="success"] {
+.dtc .callout[data-callout="check"],
+.dtc .callout[data-callout="done"],
+.dtc .callout[data-callout="success"] {
   --callout-color: var(--callout-success);
   --callout-icon: lucide-check;
 }
-.md2html .callout[data-callout="faq"],
-.md2html .callout[data-callout="help"],
-.md2html .callout[data-callout="question"] {
+.dtc .callout[data-callout="faq"],
+.dtc .callout[data-callout="help"],
+.dtc .callout[data-callout="question"] {
   --callout-color: var(--callout-question);
   --callout-icon: lucide-help-circle;
 }
-.md2html .callout[data-callout="attention"],
-.md2html .callout[data-callout="caution"],
-.md2html .callout[data-callout="warning"] {
+.dtc .callout[data-callout="attention"],
+.dtc .callout[data-callout="caution"],
+.dtc .callout[data-callout="warning"] {
   --callout-color: var(--callout-warning);
   --callout-icon: lucide-alert-triangle;
 }
-.md2html .callout[data-callout="fail"],
-.md2html .callout[data-callout="failure"],
-.md2html .callout[data-callout="missing"] {
+.dtc .callout[data-callout="fail"],
+.dtc .callout[data-callout="failure"],
+.dtc .callout[data-callout="missing"] {
   --callout-color: var(--callout-fail);
   --callout-icon: lucide-x;
 }
-.md2html .callout[data-callout="danger"],
-.md2html .callout[data-callout="error"] {
+.dtc .callout[data-callout="danger"],
+.dtc .callout[data-callout="error"] {
   --callout-color: var(--callout-error);
   --callout-icon: lucide-zap;
 }
-.md2html .callout[data-callout="bug"] {
+.dtc .callout[data-callout="bug"] {
   --callout-color: var(--callout-bug);
   --callout-icon: lucide-bug;
 }
-.md2html .callout[data-callout="example"] {
+.dtc .callout[data-callout="example"] {
   --callout-color: var(--callout-example);
   --callout-icon: lucide-list;
 }
-.md2html .callout[data-callout="cite"],
-.md2html .callout[data-callout="quote"] {
+.dtc .callout[data-callout="cite"],
+.dtc .callout[data-callout="quote"] {
   --callout-color: var(--callout-quote);
   --callout-icon: lucide-quote;
 }
 
 /* ---------- 标题行 ---------- */
 
-.md2html .callout-title {
+.dtc .callout-title {
   padding: var(--callout-title-padding);
   display: flex;
   gap: var(--size-4-1);
@@ -165,20 +165,20 @@
   align-items: flex-start;
 }
 
-.md2html .callout.is-collapsible .callout-title {
+.dtc .callout.is-collapsible .callout-title {
   cursor: pointer;
 }
 
-.md2html .callout-icon {
+.dtc .callout-icon {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   /* Obsidian 用 ::after 挂一个零宽字符，防止图标与首字基线塌陷 */
 }
-.md2html .callout-icon::after {
+.dtc .callout-icon::after {
   content: "​";
 }
-.md2html .callout-icon .svg-icon {
+.dtc .callout-icon .svg-icon {
   color: var(--callout-color);
   width: 16px;
   height: 16px;
@@ -186,67 +186,67 @@
   vertical-align: text-bottom;
 }
 
-.md2html .callout-title-inner {
+.dtc .callout-title-inner {
   font-weight: var(--callout-title-weight);
   color: var(--callout-title-color);
 }
 
 /* ---------- 折叠 ---------- */
 
-.md2html .callout-fold {
+.dtc .callout-fold {
   display: flex;
   align-items: center;
   padding-inline-end: var(--size-4-2);
   margin-inline-start: auto; /* Obsidian 里箭头贴右，这里显式声明以免依赖 DOM 顺序 */
 }
-.md2html .callout-fold::after {
+.dtc .callout-fold::after {
   content: "​";
 }
-.md2html .callout-fold .svg-icon {
+.dtc .callout-fold .svg-icon {
   transition: transform 0.1s ease-in-out;
 }
 
 /* <details> 不设 open 时 = 折叠态，箭头保持向右（0deg）；展开时转 90° 朝下。
    Obsidian 是给箭头加 .is-collapsed 转 -90°，这里用原生属性即可，不需要 JS。 */
-.md2html details.callout > summary .callout-fold .svg-icon {
+.dtc details.callout > summary .callout-fold .svg-icon {
   transform: rotate(0deg);
 }
-.md2html details.callout[open] > summary .callout-fold .svg-icon {
+.dtc details.callout[open] > summary .callout-fold .svg-icon {
   transform: rotate(90deg);
 }
 
 /* summary 的 UA 默认样式要清掉，否则有小三角和 cursor:default */
-.md2html details.callout > summary {
+.dtc details.callout > summary {
   list-style: none;
   outline: none;
 }
-.md2html details.callout > summary::-webkit-details-marker {
+.dtc details.callout > summary::-webkit-details-marker {
   display: none;
 }
 /* 折叠时内容必须真的隐藏：Obsidian 是靠 JS 切 display，我们用 UA 行为 */
-.md2html details.callout:not([open]) > .callout-content {
+.dtc details.callout:not([open]) > .callout-content {
   display: none;
 }
 
 /* ---------- 正文 ---------- */
 
-.md2html .callout-content {
+.dtc .callout-content {
   overflow-x: auto;
   padding: var(--callout-content-padding);
   background-color: var(--callout-content-background);
 }
 /* Obsidian: .callout-content .callout { margin-top: 20px } —— 嵌套 callout 的间距 */
-.md2html .callout-content .callout {
+.dtc .callout-content .callout {
   margin-top: 20px;
 }
 /* 正文首元素不要顶边距，末元素不要底边距，否则标题与正文之间会多出一截空白 */
-.md2html .callout-content > :first-child {
+.dtc .callout-content > :first-child {
   margin-top: 0;
 }
-.md2html .callout-content > :last-child {
+.dtc .callout-content > :last-child {
   margin-bottom: 0;
 }
 /* 占位空段落（callout 没有正文时）不占高度 */
-.md2html .callout-content > p:only-child:empty {
+.dtc .callout-content > p:only-child:empty {
   display: none;
 }

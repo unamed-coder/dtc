@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 
-from md2html.assets import SCOPE_CLASS, highlight_bootstrap
-from md2html.core import RenderOptions, convert
+from dtc.assets import SCOPE_CLASS, highlight_bootstrap
+from dtc.core import RenderOptions, convert
 
 SCRIPT = highlight_bootstrap()
 _BODY = f'<div class="{SCOPE_CLASS}">'

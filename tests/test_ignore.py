@@ -14,14 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from md2html.config import load_config
-from md2html.ignore import (
+from dtc.config import load_config
+from dtc.ignore import (
     IgnoreError,
     compile_pattern,
     compile_patterns,
     matches,
 )
-from md2html.batch import plan_targets
+from dtc.batch import plan_targets
 
 
 def _c(raw: str):
@@ -110,7 +110,7 @@ def test_path_patterns_are_rejected():
     """含 / 的旧写法直接报错，并说明怎么改。"""
     for bad in ("notes/*.md", "notes/private/", "a/b.md", "**/tmp", "node_modules/**"):
         with pytest.raises(IgnoreError) as exc:
-            compile_patterns([bad], "md2html.toml 的 ignore")
+            compile_patterns([bad], "dtc.toml 的 ignore")
         assert "不支持" in str(exc.value)
         assert bad in str(exc.value)
 
@@ -138,7 +138,7 @@ def test_no_match_returns_none():
 
 def test_comments_are_skipped(tmp_path):
     # 用 raw string：磁盘上的内容就是下面看到的字面量，不必心算 TOML 转义层数
-    path = tmp_path / "md2html.toml"
+    path = tmp_path / "dtc.toml"
     path.write_text(
         # 注意：这里刻意不放 "" 或 "  "——它们现在报错，见下一条用例
         "ignore = [\"# 这是注释\", \"drafts/\", '\\#readme.md']\n",
@@ -153,7 +153,7 @@ def test_comments_are_skipped(tmp_path):
 def test_blank_item_is_an_error_not_a_comment(tmp_path):
     """纯空白会被 strip 成 ""，与 "" 同理是笔误，不能被当成注释跳过。"""
     for body in ('ignore = [""]\n', 'ignore = ["   "]\n'):
-        path = tmp_path / "md2html.toml"
+        path = tmp_path / "dtc.toml"
         path.write_text(body, encoding="utf-8")
         with pytest.raises(Exception) as exc:
             load_config(path)
@@ -162,7 +162,7 @@ def test_blank_item_is_an_error_not_a_comment(tmp_path):
 
 def test_bare_hash_is_a_comment(tmp_path):
     """裸 # 开头 = 注释。TOML 数组内不支持行内注释，只能靠这个约定。"""
-    path = tmp_path / "md2html.toml"
+    path = tmp_path / "dtc.toml"
     path.write_text('ignore = ["#note.md", "real.md"]\n', encoding="utf-8")
     cfg = load_config(path)
     assert len(cfg.ignore) == 1
@@ -171,7 +171,7 @@ def test_bare_hash_is_a_comment(tmp_path):
 
 
 def test_escaped_hash_is_a_literal(tmp_path):
-    path = tmp_path / "md2html.toml"
+    path = tmp_path / "dtc.toml"
     # TOML 双引号字符串里 \# 是非法转义，字面量 # 必须用单引号字面量字符串
     path.write_text("ignore = ['\\#readme.md']\n", encoding="utf-8")
     cfg = load_config(path)
@@ -207,7 +207,7 @@ def test_double_negation_must_be_escaped():
 
 
 def test_empty_ignore_is_fine(tmp_path):
-    path = tmp_path / "md2html.toml"
+    path = tmp_path / "dtc.toml"
     path.write_text('ignore = []\n', encoding="utf-8")
     assert load_config(path).ignore == ()
 
@@ -221,7 +221,7 @@ def test_ignore_defaults_to_empty():
 
 def test_unknown_field_still_errors_on_ignore_typo(tmp_path):
     """ignor 这类拼错必须被抓到，否则规则整条不生效却毫无提示。"""
-    path = tmp_path / "md2html.toml"
+    path = tmp_path / "dtc.toml"
     path.write_text('ignor = ["drafts/"]\n', encoding="utf-8")
     with pytest.raises(Exception) as exc:
         load_config(path)
@@ -321,15 +321,15 @@ def test_ignore_only_applies_to_markdown(tmp_path):
 
 def test_full_config_roundtrip_via_cli(tmp_path):
     """配置文件 → 实际产物，确认 ignore 真的少产出了文件。"""
-    from md2html.config import find_config, load_config
-    from md2html.core import RenderOptions
-    from md2html.batch import convert_directory
+    from dtc.config import find_config, load_config
+    from dtc.core import RenderOptions
+    from dtc.batch import convert_directory
 
     _seed(tmp_path)
     # output 必须在源目录之外：递归模式下输出落在源内会被 batch 层拒绝，
     # 那是另一条独立的护栏，与本用例要验证的 ignore 无关
     out_dir = tmp_path.parent / (tmp_path.name + "-site")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         f'output = "{out_dir}"\nrecursive = true\n'
         'ignore = ["drafts/", "b.draft.md"]\n',
         encoding="utf-8",

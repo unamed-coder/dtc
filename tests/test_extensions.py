@@ -14,7 +14,7 @@ import tempfile
 
 import pytest
 
-from md2html.assets import (
+from dtc.assets import (
     KATEX_CSS,
     MERMAID_ESM,
     build_tail,
@@ -27,7 +27,7 @@ def _strip_injected(html: str) -> str:
     html = _re.sub(r"<style\b.*?</style>", "", html, flags=_re.S)
     html = _re.sub(r"<script\b.*?</script>", "", html, flags=_re.S)
     return html
-from md2html.core import EXTENSIONS, RenderOptions, convert
+from dtc.core import EXTENSIONS, RenderOptions, convert
 
 CALLOUT = "> [!warning] 小心\n> 正文内容\n"
 MERMAID = "```mermaid\ngraph TD\n  A-->B\n```\n"
@@ -140,7 +140,7 @@ def test_plain_quote_unaffected_by_callout_rule():
     """
     import mistune
 
-    from md2html.core import create_converter
+    from dtc.core import create_converter
     src = "> 普通 <b>引用</b>\n> [!note] 看着像但不是\n> **粗**\n"
     with_callout = create_converter(RenderOptions())(src)
     without = mistune.create_markdown(
@@ -156,19 +156,19 @@ def test_callout_css_injected_by_default():
     assert "<style>" in html
     assert ".callout" in html
     assert "--callout-warning" in html
-    assert ".md2html .callout" in html  # 作用域收在 .md2html 下，不污染宿主页面
-    assert html.count('class="md2html"') == 1  # 正文必须裹一层作用域节点，否则变量全失效
+    assert ".dtc .callout" in html  # 作用域收在 .dtc 下，不污染宿主页面
+    assert html.count('class="dtc"') == 1  # 正文必须裹一层作用域节点，否则变量全失效
 
 
 def test_callout_css_scoped_does_not_leak():
-    """每条规则的选择器都收在 .md2html 作用域内，不能污染宿主页面。
+    """每条规则的选择器都收在 .dtc 作用域内，不能污染宿主页面。
 
     用花括号配对粗解析：抽出「{ 之前的那段选择器文本」，逐个逗号片段检查前缀。
     @media 这类嵌套块本身不算规则，其内部规则仍须带作用域。
     """
     import re as _re
 
-    from md2html.assets import CALLOUT_CSS_PATH
+    from dtc.assets import CALLOUT_CSS_PATH
 
     css = CALLOUT_CSS_PATH.read_text(encoding='utf-8')
     # 去掉注释后按规则切：selector { body }
@@ -181,7 +181,7 @@ def test_callout_css_scoped_does_not_leak():
             sel = sel.strip()
             if not sel:
                 continue
-            assert sel.startswith(".md2html"), f"未加作用域的选择器: {sel}"
+            assert sel.startswith(".dtc"), f"未加作用域的选择器: {sel}"
 
 
 def test_folded_callout_uses_details():
@@ -268,7 +268,7 @@ const fs = require('fs');
 const {JSDOM} = require('jsdom');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const katexJs = fs.readFileSync(process.argv[3], 'utf8');
-const html = '<!DOCTYPE html><body><div class="md2html">'
+const html = '<!DOCTYPE html><body><div class="dtc">'
   + '<p>行内 $x$ 与金额 $5 和 $10</p>'
   + '<span class="math">e^{i\\pi}+1=0</span>'
   + '<div class="math">\\int_0^1 x^2\\,dx</div>'
@@ -284,7 +284,7 @@ const out = {
   katex: w.document.querySelectorAll('.katex').length,
   mathNodes: w.document.querySelectorAll('.math').length,
   warns: warns,
-  amountKept: /[$]5 和 [$]10/.test(w.document.querySelector('.md2html').innerHTML),
+  amountKept: /[$]5 和 [$]10/.test(w.document.querySelector('.dtc').innerHTML),
 };
 console.log('RESULT ' + JSON.stringify(out));
 """
@@ -361,9 +361,9 @@ def test_katex_bootstrap_survives_missing_katex(tmp_path):
 def test_callout_has_color_in_browser():
     """回归：callout 必须有真实颜色。
 
-    曾经因为产物缺少 .md2html 外壳节点、以及 CSS 锚定方式把选择器
-    展开成 ".md2html .md2html .callout"，导致调色板变量全部失效、
-    底色算成透明。只断言 CSS 文本里含 ".md2html" 是抓不到的——
+    曾经因为产物缺少 .dtc 外壳节点、以及 CSS 锚定方式把选择器
+    展开成 ".dtc .dtc .callout"，导致调色板变量全部失效、
+    底色算成透明。只断言 CSS 文本里含 ".dtc" 是抓不到的——
     文本一直在，只是选择器不命中。这里用真实浏览器读计算样式。
     """
     import shutil
@@ -398,10 +398,10 @@ def test_callout_has_color_in_browser():
 
 
 def test_callout_scoped_selector_anchored_to_root():
-    """锚定后的选择器不得要求 .md2html 嵌套在自身之内。"""
-    from md2html.assets import callout_style
+    """锚定后的选择器不得要求 .dtc 嵌套在自身之内。"""
+    from dtc.assets import callout_style
 
     css = callout_style()
-    assert ":is(.md2html) .callout" in css
-    # 展开后不能出现 ".md2html .md2html" 这种自嵌套
-    assert ".md2html .md2html" not in css.replace(":is(.md2html) .md2html", "")
+    assert ":is(.dtc) .callout" in css
+    # 展开后不能出现 ".dtc .dtc" 这种自嵌套
+    assert ".dtc .dtc" not in css.replace(":is(.dtc) .dtc", "")

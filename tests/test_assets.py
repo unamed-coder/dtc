@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from md2html.assets import (
+from dtc.assets import (
     KATEX_CSS,
     KATEX_JS,
     MERMAID_ESM,
@@ -81,7 +81,7 @@ def test_builtin_theme_name_is_treated_as_plain_path():
 
 def test_builtin_theme_constants_are_gone():
     """常量被删而非改名：防止有人重新加回一个指向不存在目录的名字表。"""
-    import md2html.assets as a
+    import dtc.assets as a
     assert not hasattr(a, "BUILTIN_THEMES")
     assert not hasattr(a, "THEMES_DIR")
 

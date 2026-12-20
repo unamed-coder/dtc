@@ -1,6 +1,6 @@
-"""md2html —— 把 Markdown 笔记仓库发布成静态 HTML 站点。
+"""dtc · diary toolchain —— 把 Markdown 笔记仓库发布成静态 HTML 站点。
 
-既是命令行工具（``md2html build``），也可当库用：``convert()`` 把一段
+既是命令行工具（``dtc build``），也可当库用：``convert()`` 把一段
 Markdown 变成完整 HTML 页面，``RenderOptions`` 承载全部渲染开关。
 仓库级配置见 ``config.load_config``。
 """

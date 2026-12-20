@@ -51,7 +51,7 @@ wheels = [
 ]
 
 [[package]]
-name = "md2html"
+name = "dtc"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

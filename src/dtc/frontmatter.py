@@ -1,4 +1,4 @@
-r"""日记 Frontmatter 的解析与校验（``md2html diagnose`` 用）。
+r"""日记 Frontmatter 的解析与校验（``dtc diagnose`` 用）。
 
 约定：每篇日记开头都有被 ``---`` 包裹的 YAML Frontmatter。
 

@@ -5,7 +5,7 @@
 缺陷——真实 build 调用是毫秒级。因此用 session 级 fixture 预热一次，
 避免把环境开销摊到某个用例头上造成假超时。
 
-注意：build 从 md2html.toml 读配置，且从 tmp_path 起**向上**查找。所以每个
+注意：build 从 dtc.toml 读配置，且从 tmp_path 起**向上**查找。所以每个
 用例都应显式写一份配置，否则可能命中仓库根目录那份（或走默认值）。
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from md2html.cli import app
+from dtc.cli import app
 
 runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -26,12 +26,12 @@ SAMPLE_DIR = REPO_ROOT / "examples"
 
 @pytest.fixture(autouse=True)
 def _confine_config_search(tmp_path: Path, monkeypatch):
-    """把 md2html.toml 的向上查找关进本次用例的临时目录。
+    """把 dtc.toml 的向上查找关进本次用例的临时目录。
 
     不这么做的话，用例会读到开发者机器上更上层的真实配置（比如仓库根或
     $HOME 里那份），表现是「本地能过、别人机器上失败」。
     """
-    monkeypatch.setenv("MD2HTML_TEST_CEILING", str(tmp_path))
+    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -52,7 +52,7 @@ def project(tmp_path: Path):
 
 
 def _config(tmp_path: Path, body: str = "") -> None:
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         body or 'output = "dist"\nrecursive = false\n', encoding="utf-8"
     )
 
@@ -88,7 +88,7 @@ def test_removed_command_and_flags_are_rejected():
 def test_version():
     res = runner.invoke(app, ["--version"])
     assert res.exit_code == 0
-    assert res.output.strip().startswith("md2html ")
+    assert res.output.strip().startswith("dtc ")
 
 
 def test_plugins_lists_extensions():
@@ -219,7 +219,7 @@ def test_bad_config_toml_syntax_exits_two(project: Path):
 
 def test_no_config_uses_defaults(project: Path):
     """没有配置文件时用默认配置，产物仍落 dist/。"""
-    assert not (project / "md2html.toml").exists()
+    assert not (project / "dtc.toml").exists()
     res = runner.invoke(app, ["build", str(project), "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "dist" / "a.html").exists()

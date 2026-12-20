@@ -1,7 +1,7 @@
 [project]
-name = "md2html"
+name = "dtc"
 version = "0.1.0"
-description = "把 Markdown 笔记仓库批量发布成静态 HTML 站点的命令行工具"
+description = "dtc (diary toolchain): 把 Markdown 笔记仓库批量发布成静态 HTML 站点的命令行工具"
 readme = "README.md"
 authors = [
     { name = "sandbox", email = "sandbox@local" }
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-md2html = "md2html:main"
+dtc = "dtc:main"
 
 [build-system]
 requires = ["uv_build>=0.8.22,<0.9.0"]

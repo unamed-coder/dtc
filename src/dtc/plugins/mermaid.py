@@ -76,7 +76,7 @@ def render_mermaid(renderer: "BaseRenderer", text: str, code: str = "") -> str:
     # 用 mistune.escape 而非 renderer.escape —— 后者不存在。
     body = code or text
     return (
-        '<div class="mermaid" data-md2html-mermaid="1">'
+        '<div class="mermaid" data-dtc-mermaid="1">'
         f"{escape(body, quote=False)}"
         "</div>"
     )

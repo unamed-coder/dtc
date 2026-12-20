@@ -1,11 +1,11 @@
-"""仓库级配置：从 md2html.toml 读取 build 的全部渲染选项。
+"""仓库级配置：从 dtc.toml 读取 build 的全部渲染选项。
 
 设计取舍：
 - 配置只描述「这个仓库怎么发布」，不描述「这次怎么调用」。所以输出目录、
   高亮主题、附加样式都在里面，而输入路径与进度条开关留在命令行——
   前者是仓库属性，后者是每次调用的意图。
 - 找不到配置文件不是错误。默认配置能让一个裸 Markdown 仓库直接跑通，
-  这是「进目录敲 md2html build」这条体验的前提。
+  这是「进目录敲 dtc build」这条体验的前提。
 - 未知字段与类型错误一律报错退出 2，不静默忽略。配置里写错一个字段名
   却按默认值安静跑完，产物看起来正常但样式全不对，是最难查的一类问题。
 """
@@ -27,9 +27,9 @@ from .logging import get_logger
 
 log = get_logger("config")
 
-#: 配置文件名。固定单一名，不做 .md2html.toml 之类的备选——
+#: 配置文件名。固定单一名，不做 .dtc.toml 之类的备选——
 #: 多个候选名只会让「到底哪个生效」变得需要查文档。
-CONFIG_FILENAME = "md2html.toml"
+CONFIG_FILENAME = "dtc.toml"
 
 #: 支持的配置字段及其类型。只有这里的名字合法，且类型必须严格匹配
 #: （bool 是 int 的子类，所以 bool 字段要单独排除 int，见 _check_type）。
@@ -109,7 +109,7 @@ class Config:
 
 
 def find_config(start: Path, *, stop_at: Path | None = None) -> Path | None:
-    """从 start 起逐级向上找 md2html.toml，到文件系统根（或 stop_at）为止。
+    """从 start 起逐级向上找 dtc.toml，到文件系统根（或 stop_at）为止。
 
     向上找而不是只看 cwd：在笔记仓库的子目录里敲 build 也应该拿到仓库级
     配置，否则行为会随当前所在层级变化，而这种差异极难察觉。

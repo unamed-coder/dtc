@@ -67,7 +67,7 @@ class ProgressHandler(logging.StreamHandler):
     为什么不能用 log.info：控制台默认级别是 WARNING（见 logging 层），
     普通 INFO 在非 TTY 下降级会被静默丢弃，用户看到"什么都没发生"。
     进度是给用户看的反馈、不是诊断信息，不该受级别门控——所以它自己
-    挂一个 INFO 级 handler，只处理 md2html.progress 这一个 logger，
+    挂一个 INFO 级 handler，只处理 dtc.progress 这一个 logger，
     不影响其他模块的级别设置。
     """
 
@@ -92,7 +92,7 @@ class LogProgress:
         propagate=False 是关键：否则这行会被根 logger 的控制台 handler
         再打一遍，用户看到重复输出。
         """
-        logger = logging.getLogger("md2html.progress")
+        logger = logging.getLogger("dtc.progress")
         handler = ProgressHandler(sys.stderr)
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
@@ -102,7 +102,7 @@ class LogProgress:
     def close(self) -> None:
         """卸掉 handler。不卸的话后续命令的进度会往已关闭的流里写。"""
         if self._handler is not None:
-            logging.getLogger("md2html.progress").removeHandler(self._handler)
+            logging.getLogger("dtc.progress").removeHandler(self._handler)
             self._handler = None
 
     def add_task(self, description: str, total: int | None = None) -> TaskID:

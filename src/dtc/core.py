@@ -153,5 +153,5 @@ def wrap_document(body: str, title: str, options: RenderOptions | None = None) -
 
 
 def _scope(body: str) -> str:
-    """给正文套上作用域节点，让 .md2html 前缀的选择器能命中。"""
+    """给正文套上作用域节点，让 .dtc 前缀的选择器能命中。"""
     return f'<div class="{SCOPE_CLASS}">\n{body}\n</div>'

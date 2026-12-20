@@ -3,11 +3,11 @@
 设计取舍：
 
 * **库侧永不装 handler。** 按 Python 日志规范，库只 ``getLogger(__name__)``
-  打记录，再挂一个 :class:`logging.NullHandler` 兜底——这样别人把 md2html
+  打记录，再挂一个 :class:`logging.NullHandler` 兜底——这样别人把 dtc
   当库调用时，既不会看到 "No handlers could be found"，也不会反向污染宿主
   应用的 root logger。只有 CLI 显式调用 :func:`setup_cli_logging` 才会真正
   接上输出。
-* **控制台走 stderr。** stdout 留给转换产物，保证 ``md2html a.md > out.html``
+* **控制台走 stderr。** stdout 留给转换产物，保证 ``dtc a.md > out.html``
   拿到的永远是纯 HTML，不会被日志污染。
 * **永远落盘。** 不管什么级别，日志都同时写进一个文件；控制台只承担
   "实时看"，文件承担"事后查"。文件级别恒为 DEBUG，比控制台更细，
@@ -32,10 +32,10 @@ __all__ = [
 ]
 
 #: 日志目录的环境变量覆盖名。测试与 CI 用它把日志关进临时目录。
-LOG_DIR_ENV = "MD2HTML_LOG_DIR"
+LOG_DIR_ENV = "DTC_LOG_DIR"
 
 #: 日志文件名。单个文件持续追加，按次运行靠首行时间戳区分。
-LOG_FILENAME = "md2html.log"
+LOG_FILENAME = "dtc.log"
 
 #: 日志行格式。控制台与文件共用，文件多一列毫秒。
 _CONSOLE_FORMAT = "%(levelname)-7s %(name)s | %(message)s"
@@ -51,7 +51,7 @@ _CONSOLE_LEVELS: dict[int, int] = {
 def get_logger(name: str | None = None) -> logging.Logger:
     """取一个库内 logger。
 
-    库侧一律通过它打日志。CLI 配置的是 ``md2html`` 这个顶层 logger，
+    库侧一律通过它打日志。CLI 配置的是 ``dtc`` 这个顶层 logger，
     子模块 logger 靠 propagate 汇到它那里，所以这里不挂 handler。
 
     若 CLI 已经配好日志（``setup_cli_logging`` 调过），新取到的 logger
@@ -59,18 +59,18 @@ def get_logger(name: str | None = None) -> logging.Logger:
     它的级别会停在 NOTSET 继承链上，DEBUG 记录在 logger 自身那关就被
     丢掉。细节过滤一律交给 handler 的级别，logger 侧只负责放行。
     """
-    # 统一挂到 "md2html" 命名空间下：get_logger("core") -> "md2html.core"。
+    # 统一挂到 "dtc" 命名空间下：get_logger("core") -> "dtc.core"。
     # 早期版本用裸名 "core"，它不在 CLI 配置的 logger 树里，记录不会经过
     # CLI 装的 handler，日志凭空消失。
-    if not name or name in {"root", "md2html"}:
-        full = "md2html"
-    elif name.startswith("md2html."):
+    if not name or name in {"root", "dtc"}:
+        full = "dtc"
+    elif name.startswith("dtc."):
         full = name
     else:
-        full = f"md2html.{name}"
+        full = f"dtc.{name}"
     logger = logging.getLogger(full)
-    configured = bool(logging.getLogger("md2html").handlers) and not any(
-        isinstance(h, logging.NullHandler) for h in logging.getLogger("md2html").handlers
+    configured = bool(logging.getLogger("dtc").handlers) and not any(
+        isinstance(h, logging.NullHandler) for h in logging.getLogger("dtc").handlers
     )
     if configured and name and not any(
         isinstance(h, logging.NullHandler) for h in logger.handlers
@@ -84,7 +84,7 @@ def get_logger(name: str | None = None) -> logging.Logger:
 def log_path() -> Path:
     """日志文件的最终位置。
 
-    优先 ``MD2HTML_LOG_DIR``；否则按平台选缓存目录：
+    优先 ``DTC_LOG_DIR``；否则按平台选缓存目录：
     Windows 用 ``%LOCALAPPDATA%``，其余用 ``$XDG_CACHE_HOME`` 或
     ``~/.cache``。目录在这里只计算、不创建——真正落盘时才建，
     免得只跑 ``--help`` 也在用户机器上留下空目录。
@@ -96,13 +96,13 @@ def log_path() -> Path:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
         if base:
-            return Path(base) / "md2html" / LOG_FILENAME
-        return Path.home() / "AppData" / "Local" / "md2html" / LOG_FILENAME
+            return Path(base) / "dtc" / LOG_FILENAME
+        return Path.home() / "AppData" / "Local" / "dtc" / LOG_FILENAME
 
     xdg = os.environ.get("XDG_CACHE_HOME")
     if xdg:
-        return Path(xdg).expanduser() / "md2html" / LOG_FILENAME
-    return Path.home() / ".cache" / "md2html" / LOG_FILENAME
+        return Path(xdg).expanduser() / "dtc" / LOG_FILENAME
+    return Path.home() / ".cache" / "dtc" / LOG_FILENAME
 
 
 def _make_file_handler(path: Path) -> logging.Handler | None:
@@ -164,9 +164,9 @@ def setup_cli_logging(verbose: int = 0, quiet: bool = False, *, stream=None) -> 
     返回实际使用的日志文件路径；建不出来时返回 None（控制台照常工作）。
     """
     root = get_logger()
-    # 显式放开已经创建的子 logger（md2html.cli / .core / .assets）。
+    # 显式放开已经创建的子 logger（dtc.cli / .core / .assets）。
     # 理论上子 logger level 为 NOTSET 时会继承父级 DEBUG，但实测在真实
-    # 进程里（typer/click 也已 import）md2html.cli 的 effective 仍是
+    # 进程里（typer/click 也已 import）dtc.cli 的 effective 仍是
     # WARNING，导致 log.debug() 在 logger 自身那一关就被拦下、根本到不了
     # handler。与其追查是谁动了级别，不如在这里把已知子 logger 一并钉成
     # DEBUG——输出细节交给 handler 的级别控制，logger 侧一律放行。
@@ -213,7 +213,7 @@ def reset_cli_logging() -> None:
 
     供测试在用例之间复位；生产代码不需要调用。
     """
-    root = logging.getLogger("md2html")
+    root = logging.getLogger("dtc")
     for old in list(root.handlers):
         root.removeHandler(old)
         try:
@@ -223,7 +223,7 @@ def reset_cli_logging() -> None:
     # 子 logger 一律只保留 NullHandler、级别交回继承。名字可能带前缀也可能
     # 不带（历史遗留的裸名），两种都清，否则残留的 DEBUG 会串到下一个用例。
     for child_name in list(logging.Logger.manager.loggerDict):
-        if child_name == "md2html" or not child_name.startswith("md2html."):
+        if child_name == "dtc" or not child_name.startswith("dtc."):
             continue
         child = logging.getLogger(child_name)
         if isinstance(child, logging.Logger):
@@ -242,11 +242,11 @@ def reset_cli_logging() -> None:
 def _ensure_null_handler() -> None:
     """库侧兜底：只在顶层挂一个 NullHandler。
 
-    挂在 ``md2html`` 顶层而不是每个子 logger 上——子 logger 靠 propagate
+    挂在 ``dtc`` 顶层而不是每个子 logger 上——子 logger 靠 propagate
     汇上来，顶层有 handler 就不会触发 "No handlers could be found" 噪音。
     子 logger 自己保持零 handler，测试才能准确断言"库侧没装输出"。
     """
-    root = logging.getLogger("md2html")
+    root = logging.getLogger("dtc")
     if not root.handlers:
         root.addHandler(logging.NullHandler())
 

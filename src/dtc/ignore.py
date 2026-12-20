@@ -47,7 +47,7 @@ ignore = ["notes/private/*.md"]                         # *.md 是字面量文�
 刻意不做的事：
 
 - **不读 .gitignore，也不支持递归 .ignore 文件。** 配置只有一份
-  md2html.toml，规则就写在里面；「哪些文件算笔记」是仓库级决定，
+  dtc.toml，规则就写在里面；「哪些文件算笔记」是仓库级决定，
   不该分散在各层目录里。
 - **不做大小写折叠。** ``Draft.md`` 不会忽略 ``draft.md``。
 """
@@ -159,7 +159,7 @@ def compile_pattern(raw: str) -> Pattern:
 def compile_patterns(entries: list[str], origin: str) -> tuple[Pattern, ...]:
     """编译整份规则表；空表返回空元组。
 
-    ``origin`` 只用于报错回显（配置里是「md2html.toml 的 ignore」）。
+    ``origin`` 只用于报错回显（配置里是「dtc.toml 的 ignore」）。
     """
     if not entries:
         return ()

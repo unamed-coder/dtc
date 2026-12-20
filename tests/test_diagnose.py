@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from md2html.cli import app
-from md2html.diagnose import check_repository, is_markdown_name, is_time_number
+from dtc.cli import app
+from dtc.diagnose import check_repository, is_markdown_name, is_time_number
 
 runner = CliRunner()
 
@@ -99,7 +99,7 @@ def test_time_number_invalid(text):
 
 def test_yy_maps_to_2000_2099_not_strptime_split():
     """strptime 的 %y 会把 69–99 落到 1969–1999；这里必须是 2000–2099。"""
-    from md2html.diagnose import time_number_error
+    from dtc.diagnose import time_number_error
 
     # 1999-12-31 是 Fri，2099-12-31 是 Thu。按 2000–2099 口径前者应报错
     assert time_number_error("991231Thu") is None
@@ -108,7 +108,7 @@ def test_yy_maps_to_2000_2099_not_strptime_split():
 
 def test_dow_mismatch_error_explains_expected_day():
     """报错要说清「应该是周几」，否则用户只能自己翻日历。"""
-    from md2html.diagnose import time_number_error
+    from dtc.diagnose import time_number_error
 
     assert time_number_error("261120Tue") == "2026-11-20 是 Fri，不是 Tue"
     assert time_number_error("261220Sun") is None
@@ -140,7 +140,7 @@ def test_healthy_repository_has_no_issues(tmp_path: Path):
 
 def test_root_exemptions_are_not_reported(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text('output = "site"\n', encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text('output = "site"\n', encoding="utf-8")
     (tmp_path / ".git").mkdir()
     (tmp_path / ".gitignore").write_text("dist\n", encoding="utf-8")
     assert check_repository(tmp_path).ok is True
@@ -270,7 +270,7 @@ def test_bad_volume_is_not_descended(tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def _confine_config_search(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("MD2HTML_TEST_CEILING", str(tmp_path))
+    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
 
 
 def test_cli_healthy(tmp_path: Path):
@@ -319,14 +319,14 @@ def test_diagnose_appears_in_help():
 # ---------------- 排除清单 diagnose_exclude ----------------
 
 def _excludes(root: Path):
-    from md2html.diagnose import load_diagnose_excludes
+    from dtc.diagnose import load_diagnose_excludes
     return load_diagnose_excludes(root)
 
 
 def test_exclude_file_is_skipped(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
     (tmp_path / "README.md").write_text("# 仓库说明\n", encoding="utf-8")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["README.md"]\n', encoding="utf-8"
     )
     excludes, warning = _excludes(tmp_path)
@@ -341,7 +341,7 @@ def test_exclude_dir_prunes_whole_subtree(tmp_path: Path):
     """目录整棵跳过：里面的坏结构也不该报出来。"""
     _tree(tmp_path, HEALTHY)
     _tree(tmp_path, "99/\n99/garbage.md\n")   # 99 是合法录名，但里面是坏的
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["99/"]\n', encoding="utf-8"
     )
     excludes, _ = _excludes(tmp_path)
@@ -354,7 +354,7 @@ def test_exclude_dir_prunes_whole_subtree(tmp_path: Path):
 def test_exclude_nested_paths(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
     _tree(tmp_path, "14/261219Sat/图.png\n")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["14/261219Sat/图.png"]\n', encoding="utf-8"
     )
     excludes, _ = _excludes(tmp_path)
@@ -368,7 +368,7 @@ def test_relative_path_resolves_against_config_dir(tmp_path: Path):
     root = tmp_path / "repo"
     _tree(root, HEALTHY)
     (root / "README.md").write_text("# x\n", encoding="utf-8")
-    (root / "md2html.toml").write_text(
+    (root / "dtc.toml").write_text(
         'diagnose_exclude = ["README.md"]\n', encoding="utf-8"
     )
     excludes, _ = _excludes(root)
@@ -380,7 +380,7 @@ def test_exclude_is_independent_of_ignore(tmp_path: Path):
     """ignore 不参与体检；diagnose_exclude 也不影响 ignore 的语义。"""
     _tree(tmp_path, HEALTHY)
     (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'ignore = ["README.md"]\n', encoding="utf-8"
     )
     report = check_repository(tmp_path, excludes=_excludes(tmp_path)[0])
@@ -391,7 +391,7 @@ def test_broken_other_fields_do_not_break_diagnose(tmp_path: Path):
     """只读一个键：主题名拼错、未知字段都在，体检照样能跑。"""
     _tree(tmp_path, HEALTHY)
     (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'highlight = "dracula"\nunknown_field = 1\ndiagnose_exclude = ["README.md"]\n',
         encoding="utf-8",
     )
@@ -402,7 +402,7 @@ def test_broken_other_fields_do_not_break_diagnose(tmp_path: Path):
 
 def test_invalid_toml_degrades_to_warning(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text("this is not = = toml\n", encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text("this is not = = toml\n", encoding="utf-8")
     excludes, warning = _excludes(tmp_path)
     assert excludes == frozenset()
     assert warning and "无法解析" in warning
@@ -411,7 +411,7 @@ def test_invalid_toml_degrades_to_warning(tmp_path: Path):
 
 def test_wrong_exclude_type_degrades_to_warning(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         "diagnose_exclude = 123\n", encoding="utf-8"
     )
     excludes, warning = _excludes(tmp_path)
@@ -428,7 +428,7 @@ def test_missing_config_is_fine(tmp_path: Path):
 def test_cli_reports_warning_and_exclusions(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
     (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["README.md"]\n', encoding="utf-8"
     )
     r = runner.invoke(app, ["diagnose", str(tmp_path)])
@@ -438,7 +438,7 @@ def test_cli_reports_warning_and_exclusions(tmp_path: Path):
 
 def test_cli_broken_config_warns_but_still_healthy(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text("broken = = =\n", encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text("broken = = =\n", encoding="utf-8")
     r = runner.invoke(app, ["diagnose", str(tmp_path)])
     assert r.exit_code == 0, r.output
     assert "无法解析" in r.output
@@ -446,21 +446,21 @@ def test_cli_broken_config_warns_but_still_healthy(tmp_path: Path):
 
 
 def test_exclude_field_does_not_break_build(tmp_path: Path):
-    """关键回归：diagnose_exclude 写在 md2html.toml 里，build 不能报未知字段。"""
-    from md2html.config import load_config
+    """关键回归：diagnose_exclude 写在 dtc.toml 里，build 不能报未知字段。"""
+    from dtc.config import load_config
 
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'recursive = true\ndiagnose_exclude = ["14/"]\n', encoding="utf-8"
     )
-    cfg = load_config(tmp_path / "md2html.toml")
+    cfg = load_config(tmp_path / "dtc.toml")
     assert cfg.recursive is True
     # build 不解析该字段，Config 里也没有它
     assert not hasattr(cfg, "diagnose_exclude")
 
 
 def test_exclude_key_matches_config_whitelist():
-    from md2html import config, diagnose
+    from dtc import config, diagnose
 
     assert diagnose._EXCLUDE_KEY in config.OTHER_FIELDS
 
@@ -517,7 +517,7 @@ def test_unreviewed_method_is_reported(tmp_path: Path):
 
 def test_excluded_diary_frontmatter_not_checked(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["14/261220Sun.md"]\n', encoding="utf-8"
     )
     _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
@@ -539,7 +539,7 @@ def test_cli_o_writes_named_report(tmp_path: Path):
     assert len(files) == 1
     assert files[0].name == f"diagnose_{__import__('datetime').date.today():%Y-%m-%d}.md"
     body = files[0].read_text(encoding="utf-8")
-    assert "# md2html diagnose 体检报告" in body
+    assert "# dtc diagnose 体检报告" in body
     assert "14/261220Sun.md" in body
     assert "Frontmatter" in body
     assert "共发现 **1 处问题**" in body
@@ -575,7 +575,7 @@ def test_cli_o_warns_when_report_is_inside_repository(tmp_path: Path):
 def test_report_lists_exclusions(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
     (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
-    (tmp_path / "md2html.toml").write_text(
+    (tmp_path / "dtc.toml").write_text(
         'diagnose_exclude = ["README.md"]\n', encoding="utf-8"
     )
     # 造一个问题，好让报告真的落盘

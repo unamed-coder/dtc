@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from md2html.frontmatter import (
+from dtc.frontmatter import (
     Problem,
     check_frontmatter,
     inspect_diary,

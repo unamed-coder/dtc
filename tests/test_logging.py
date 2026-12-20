@@ -9,9 +9,9 @@ import re
 import pytest
 from typer.testing import CliRunner
 
-from md2html import core, logging as mlog
-from md2html.cli import app
-from md2html.logging import get_logger, reset_cli_logging, setup_cli_logging
+from dtc import core, logging as mlog
+from dtc.cli import app
+from dtc.logging import get_logger, reset_cli_logging, setup_cli_logging
 
 REPO = Path(__file__).resolve().parent.parent
 SAMPLE_DIR = str(REPO / "examples")
@@ -23,8 +23,8 @@ runner = CliRunner()
 
 
 LINE = re.compile(
-    # 控制台格式 "LEVEL   md2html.xxx | 消息"（无时间戳）；文件多一列毫秒时间戳
-    r"^(?:(?P<time>\S+ \S+\.\d{3}) )?(?P<level>\w+)\s+(?P<name>md2html(?:\.\w+)?) \| (?P<msg>.*)$"
+    # 控制台格式 "LEVEL   dtc.xxx | 消息"（无时间戳）；文件多一列毫秒时间戳
+    r"^(?:(?P<time>\S+ \S+\.\d{3}) )?(?P<level>\w+)\s+(?P<name>dtc(?:\.\w+)?) \| (?P<msg>.*)$"
 )
 
 
@@ -32,7 +32,7 @@ LINE = re.compile(
 def _isolate_log_dir(tmp_path, monkeypatch):
     """把日志目录钉到用例私有目录。
 
-    生产默认走 ~/.cache/md2html，测试绝不能碰它：既会污染开发者机器，
+    生产默认走 ~/.cache/dtc，测试绝不能碰它：既会污染开发者机器，
     又会读到别的用例甚至别的运行留下的日志，断言随机飘。必须在
     setup_cli_logging 之前设好——log_path() 每次调用都现读环境变量。
     """
@@ -46,7 +46,7 @@ def sample_dir(tmp_path, monkeypatch):
     """把 examples/ 复制一份到临时目录，让用例构建副本而不是仓库原件。
 
     为什么必须复制：本模块多个用例直接 build 仓库里的 examples/，而该
-    目录**故意不放** md2html.toml（要测的是"没配置时走默认值"这条路径），
+    目录**故意不放** dtc.toml（要测的是"没配置时走默认值"这条路径），
     于是输出落到默认的 examples/dist/——真实写进仓库。它被 .gitignore
     的 dist/ 规则遮住，git status 看着干净，所以很容易以为"已经隔离了"。
 
@@ -59,8 +59,8 @@ def sample_dir(tmp_path, monkeypatch):
 
     dest = tmp_path / "notes"
     shutil.copytree(REPO / "examples", dest)
-    # 配置查找上限钉在本用例目录，避免向上命中仓库根那份 md2html.toml
-    monkeypatch.setenv("MD2HTML_TEST_CEILING", str(tmp_path))
+    # 配置查找上限钉在本用例目录，避免向上命中仓库根那份 dtc.toml
+    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
     return str(dest)
 
 
@@ -86,14 +86,14 @@ def test_log_dir_env_override(tmp_path, monkeypatch):
     reset_cli_logging()
     monkeypatch.setenv(mlog.LOG_DIR_ENV, str(custom))
     p = setup_cli_logging()
-    assert p == custom / "md2html.log"
+    assert p == custom / "dtc.log"
     assert p.exists()
 
 
 def test_library_logger_has_only_null_handler_by_default():
     reset_cli_logging()
     log = get_logger("core")
-    assert log.name == "md2html.core"
+    assert log.name == "dtc.core"
     assert not log.handlers, log.handlers
     assert log.propagate is True
     # 打一条不应产生任何输出，也不应触发 root 的 "No handlers" 警告
@@ -137,7 +137,7 @@ def test_quiet_equals_error_level(tmp_path):
     用坏配置触发错误：目录不存在会被 typer 的 exists=True 拦下、
     空目录只是 WARNING 且退出 0，两者都不产出 ERROR 记录。
     """
-    (tmp_path / "md2html.toml").write_text('output = [1, 2]\n', encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text('output = [1, 2]\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
     r = runner.invoke(app, ["-q", "build", str(tmp_path)])
     assert r.exit_code == 2, r.stderr
@@ -165,7 +165,7 @@ def test_logs_go_to_stderr_not_stdout(tmp_path, sample_dir):
     import sys
     env = dict(os.environ, **{mlog.LOG_DIR_ENV: str(tmp_path / "sub")})
     out = subprocess.run(
-        [sys.executable, "-m", "md2html", "-vv", "build", sample_dir],
+        [sys.executable, "-m", "dtc", "-vv", "build", sample_dir],
         capture_output=True, text=True,
         cwd=str(REPO), env=env,
     )
@@ -204,18 +204,18 @@ def test_config_error_is_logged_not_only_printed(tmp_path):
     # 用 TOML 语法错触发：config 层只抛异常，记录 ERROR 的是 cli 层。
     # （highlight 主题名目前不做校验，非法名会被当成 cdnjs 路径照常注入，
     #  所以不能用它来造配置错误。）
-    (tmp_path / "md2html.toml").write_text('output = "site\n', encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text('output = "site\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
     r = runner.invoke(app, ["-q", "build", str(tmp_path)])
     assert r.exit_code == 2, r.stderr
     body = _body(tmp_path)
     errs = [m for m in _lines(body) if m["level"] == "ERROR"]
     assert errs, body
-    assert any("md2html.toml" in m["msg"] for m in errs), body
+    assert any("dtc.toml" in m["msg"] for m in errs), body
 
 
 def test_bad_config_is_logged(tmp_path, monkeypatch):
-    (tmp_path / "md2html.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
     # 必须用绝对路径：CliRunner 的 cwd 是固定值，monkeypatch.chdir 改不到它，
     # 写 "." 会让配置查找从错误的基准开始，用例假绿。
@@ -226,7 +226,7 @@ def test_bad_config_is_logged(tmp_path, monkeypatch):
     assert any("no-such.css" in m["msg"] for m in errs), body
     # 抛异常的模块（config）与记录错误的模块（cli）不是同一个，
     # 这里只关心"错误被记下来了"，不绑定具体模块名。
-    assert errs and all(m["name"].startswith("md2html.") for m in errs), body
+    assert errs and all(m["name"].startswith("dtc.") for m in errs), body
 
 
 def test_repeat_setup_does_not_duplicate_lines(tmp_path):
@@ -251,7 +251,7 @@ def test_build_does_not_write_into_repository(tmp_path, sample_dir):
     """跑 build 不得在仓库里留下任何新文件——污染防回归哨兵。
 
     来历：本模块曾有 5 个用例直接 build 仓库里的 examples/，而该目录
-    **故意不放** md2html.toml（要测的是"没配置时走默认值"），于是输出
+    **故意不放** dtc.toml（要测的是"没配置时走默认值"），于是输出
     落到默认的 examples/dist/。它被 .gitignore 的 dist/ 规则遮住，
     git status 一直显示干净，污染藏了很久——我上一轮还向用户声称
     "已清掉、不影响"，其实每次跑测试它都会重新生成。

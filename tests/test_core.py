@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from md2html.core import DEFAULT_PLUGINS, RenderOptions, convert, wrap_document
+from dtc.core import DEFAULT_PLUGINS, RenderOptions, convert, wrap_document
 
 
 def test_heading_and_inline():

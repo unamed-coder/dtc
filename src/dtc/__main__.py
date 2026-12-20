@@ -1,4 +1,4 @@
-"""支持 python -m md2html。"""
+"""支持 python -m dtc。"""
 
 from .cli import app
 

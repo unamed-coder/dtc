@@ -8,13 +8,13 @@
  * 着色本身由浏览器端 highlight.js 完成，它往 <code> 里的 token 挂 hljs-*
  * class，颜色来自 CDN 主题表（assets.HIGHLIGHT_CSS）；本文件不写 token 颜色。
  *
- * 作用域收在 .md2html 下，与 callout.css 同一策略：片段模式常被嵌进别人的
+ * 作用域收在 .dtc 下，与 callout.css 同一策略：片段模式常被嵌进别人的
  * 页面，全局的 pre 规则会污染宿主。
  */
 
 /* ---- 基线排版：不依赖高亮是否开启 ---- */
 
-.md2html pre {
+.dtc pre {
 	/* 底色与字色**故意不写**：由 hljs 主题表的 .hljs 规则给 <code>，
 	   这里若再写一份就得为「高亮关闭」「换浅色主题」等各种情形维护兜底值，
 	   而那些值与所选主题无关，必然打架。高亮关闭时代码块就是透明底的
@@ -34,7 +34,7 @@
 
 /* hljs 会给 <code> 挂 .hljs 类并自带 padding/background/display:block。
    pre 已经负责了这些，这里归零，避免内外两层样式叠加出双倍内边距。 */
-.md2html pre > code.hljs {
+.dtc pre > code.hljs {
 	padding: 0;
 	background: transparent;
 	display: inline;

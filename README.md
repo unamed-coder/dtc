@@ -1,30 +1,30 @@
-# md2html
+# dtc · diary toolchain
 
 把 Markdown 笔记仓库**批量发布**成静态 HTML 站点的命令行工具。基于 [mistune](https://mistune.lepture.com/) 解析、[typer](https://typer.tiangolo.com/) 做 CLI。
 
-在笔记仓库里放一份 `md2html.toml`，然后敲一下：
+在笔记仓库里放一份 `dtc.toml`，然后敲一下：
 
 ```bash
-md2html build
+dtc build
 ```
 
 ## 安装
 
 ```bash
-uv tool install .          # 装成全局命令，任意目录可用 md2html
-uv sync                    # 或者只在项目内用 uv run md2html
+uv tool install .          # 装成全局命令，任意目录可用 dtc
+uv sync                    # 或者只在项目内用 uv run dtc
 ```
 
-运行期依赖四个：`mistune`（Markdown 解析）、`typer`（CLI）、`rich`（进度与日志）、`pyyaml`（`diagnose` 的 Frontmatter 解析）。代码高亮与公式、图表一样交给浏览器端库，不引入 Python 侧高亮依赖。
+运行期依赖四个：`mistune`（Markdown 解析）、`typer`（CLI）、`rich`（进度条与彩色控制台输出）、`pyyaml`（`diagnose` 的 Frontmatter 解析）。代码高亮与公式、图表一样交给浏览器端库，不引入 Python 侧高亮依赖。
 
 ## 快速开始
 
 ```bash
-md2html build              # 在当前目录构建
-md2html build notes        # 指定子目录
-md2html diagnose           # 日记仓库健康检查（只报告，不改动日记）
-md2html diagnose -o reports  # 把体检报告写进 reports/
-md2html plugins            # 查看启用的扩展语法
+dtc build              # 在当前目录构建
+dtc build notes        # 指定子目录
+dtc diagnose           # 日记仓库健康检查（只报告，不改动日记）
+dtc diagnose -o reports  # 把体检报告写进 reports/
+dtc plugins            # 查看启用的扩展语法
 ```
 
 命令行**没有渲染开关**，只剩这些：
@@ -38,11 +38,11 @@ md2html plugins            # 查看启用的扩展语法
 | `-o, --output` | `diagnose` 专属：报告输出目录 |
 | `input` | 源目录，省略则用当前目录 |
 
-`-v` / `-q` 写在子命令后面同样生效（`md2html build -v`）。
+`-v` / `-q` 写在子命令后面同样生效（`dtc build -v`）。
 
-**渲染选项一个都不在命令行上**，全部住在 `md2html.toml`。这是有意的设计：配置描述「这个仓库怎么发布」，命令行只描述「这次在哪儿跑」。
+**渲染选项一个都不在命令行上**，全部住在 `dtc.toml`。这是有意的设计：配置描述「这个仓库怎么发布」，命令行只描述「这次在哪儿跑」。
 
-## 配置：md2html.toml
+## 配置：dtc.toml
 
 在仓库根放一份。配置文件从源目录起**逐级向上查找**，所以在子目录里敲也会拿到仓库级配置。
 
@@ -74,8 +74,8 @@ recursive = false
 - **未知字段、类型错误、主题名拼错一律报错退出 2**（`diagnose_exclude` 是唯一例外：它由 `diagnose` 自己读，`build` 只放行不解析），不静默忽略。配置里写错字段名却按默认值安静跑完，产物看着正常但样式全不对，是最难查的一类问题。报错会给出合法字段清单，拼错名字还会提示「是不是想写 output」。
 
 ```bash
-$ md2html build
-error: 配置有误 —— /repo/md2html.toml 的 highlight 值是未知主题 'dracula'
+$ dtc build
+error: 配置有误 —— /repo/dtc.toml 的 highlight 值是未知主题 'dracula'
   可用主题：agate, atom-one-dark, atom-one-light, github, github-dark, github-dark-dimmed, monokai, nord, obsidian, tokyo-night-dark, tokyo-night-light, vs2015
   关闭高亮：highlight = "none"
 ```
@@ -139,14 +139,14 @@ ignore = [
 
 产物**总是注入** KaTeX / Mermaid / highlight.js 的 CDN 资源与引导脚本，保证「存成 `.html` 双击即渲染」。代价是：把产物嵌进已有这些库的宿主页面时会重复加载——这是有意取舍。
 
-## 健康检查：`md2html diagnose`
+## 健康检查：`dtc diagnose`
 
 对日记仓库做**只读**体检：不转换、不改动日记；除 `-o` 指定的报告外也不写文件。配置文件只读 `diagnose_exclude` 一个键（见下）。发现问题退出码 1（CI 可直接感知），健康则 0。
 
 ```bash
-md2html diagnose              # 检查当前目录
-md2html diagnose notes        # 指定目录
-md2html diagnose -o reports   # 额外写一份人类可读的报告到 reports/
+dtc diagnose              # 检查当前目录
+dtc diagnose notes        # 指定目录
+dtc diagnose -o reports   # 额外写一份人类可读的报告到 reports/
 ```
 
 约定布局（时间号 = `YYMMDDDOW`，如 `261220Sun`，DOW 首字母大写；一录 = 根下两位数字的目录）：
@@ -180,7 +180,7 @@ diagnose: 发现 1 处问题（2 录、2 个日期目录、4 篇短篇日记、3
 
 几个边界说清楚：
 
-- 根下以 `.` 开头的条目（`.git`、`.gitignore`）与 `md2html.toml` 不算日记内容，不检查；**录内与日期目录内的隐藏条目不豁免**。
+- 根下以 `.` 开头的条目（`.git`、`.gitignore`）与 `dtc.toml` 不算日记内容，不检查；**录内与日期目录内的隐藏条目不豁免**。
 - 时间号**格式、日期合法性与周几都要对**：合法周几缩写且首字母大写、月 01–12、日在当月范围内，并且 `DOW` 必须与该日期在公历里的周几吻合。不吻合会直接写出「2026-11-20 是 Fri，不是 Tue」，不用自己翻日历。`YY` 表示 **2000–2099**（`00`→2000，`99`→2099），不按 strptime 的两段映射落到 1969–1999。
 - Markdown 后缀沿用 `build` 的判定（`.md` / `.markdown`）。
 - 空日期目录不算问题，也不检查「每个日期是否都配了一篇短篇日记」：那是写作习惯，不是结构约束。
@@ -216,7 +216,7 @@ date: 261219Sat
 `-o` 接一个**目录**，报告按当天日期自动命名为 `diagnose_YYYY-MM-DD.md`，人类可读的 Markdown，按问题类型分组、组内按路径排序，照着从上往下修即可：
 
 ```
-# md2html diagnose 体检报告
+# dtc diagnose 体检报告
 
 - 检查目录：`/repo`
 - 生成时间：2026-12-20 15:04:05 +0800
@@ -235,7 +235,7 @@ date: 261219Sat
 
 ### 排除不检查的路径
 
-在 `md2html.toml` 里写 `diagnose_exclude`（**与 `ignore` 各管各的**：`ignore` 决定哪些 `.md` 不发布，`diagnose_exclude` 决定哪些路径不参与体检）：
+在 `dtc.toml` 里写 `diagnose_exclude`（**与 `ignore` 各管各的**：`ignore` 决定哪些 `.md` 不发布，`diagnose_exclude` 决定哪些路径不参与体检）：
 
 ```toml
 diagnose_exclude = [
@@ -251,21 +251,21 @@ diagnose_exclude = [
 
 ## 日志
 
-日志同时写到 stderr 与文件（默认 `~/.cache/md2html/md2html.log`，可用环境变量 `MD2HTML_LOG_DIR` 改位置）。文件里**恒为 DEBUG**，比控制台更细，所以「刚才到底做了什么」总能事后查到。每次跑完会在末尾打印一行 `log: <路径>`。
+日志同时写到 stderr 与文件（默认 `~/.cache/dtc/dtc.log`，可用环境变量 `DTC_LOG_DIR` 改位置）。文件里**恒为 DEBUG**，比控制台更细，所以「刚才到底做了什么」总能事后查到。每次跑完会在末尾打印一行 `log: <路径>`。
 
 ## 项目结构
 
 ```
-src/md2html/
+src/dtc/
 ├── __init__.py     # 包入口
-├── __main__.py     # python -m md2html 入口
+├── __main__.py     # python -m dtc 入口
 ├── _version.py     # 版本号（独立模块，避免与 cli 循环导入）
 ├── cli.py          # typer 命令定义：build / diagnose / plugins，只负责 IO 与参数
-├── config.py       # md2html.toml 的查找、解析、校验
+├── config.py       # dtc.toml 的查找、解析、校验
 ├── diagnose.py     # 日记仓库健康检查（纯检查，不写文件）
 ├── frontmatter.py  # 日记 Frontmatter 的 YAML 解析与字段校验
 ├── timenum.py      # 时间号 YYMMDDDOW 的识别与周几/公历校验
-├── ignore.py       # md2html.toml 的 ignore 规则匹配
+├── ignore.py       # dtc.toml 的 ignore 规则匹配
 ├── batch.py        # 目录批量转换：遍历、命名、失败隔离、原子写出
 ├── progress.py     # 进度条（stderr）；非终端自动降级为逐行日志
 ├── logging.py      # 告警与日志分级、落盘

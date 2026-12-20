@@ -1,8 +1,8 @@
-"""命令行入口：md2html build / diagnose / plugins。
+"""命令行入口：dtc (diary toolchain) build / diagnose / plugins。
 
 设计取舍：GFM 与三个自研扩展（Obsidian Callout / Mermaid / KaTeX）
 一律常开，不提供关闭开关；前端资源也总是注入，保证产物双击即渲染。
-**渲染相关的选项全部住在 md2html.toml**（见 config.py），命令行只剩
+**渲染相关的选项全部住在 dtc.toml**（见 config.py），命令行只剩
 输入路径与输出控制——配置描述「这个仓库怎么发布」，命令行描述
 「这次在哪儿跑」，两者不该混在一起。
 """
@@ -15,6 +15,7 @@ from typing import Annotated
 
 import typer
 
+from . import ui
 from ._version import __version__
 from .batch import convert_directory
 from .config import ConfigError, find_config, load_config
@@ -35,8 +36,10 @@ from .progress import make_progress
 
 
 app = typer.Typer(
-    name="md2html",
-    help="把 Markdown 笔记仓库批量发布成静态 HTML 站点。",
+    name=ui.BRAND,
+    help="[bold cyan]dtc[/] · [italic]diary toolchain[/] —— "
+         "把 Markdown 笔记仓库批量发布成静态 HTML 站点。",
+    rich_markup_mode="rich",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -49,7 +52,7 @@ _MAX_VERBOSE = 2
 
 def _version_callback(value: bool) -> None:
     if value:
-        typer.echo(f"md2html {__version__}")
+        ui.brand(version=__version__)
         raise typer.Exit()
 
 
@@ -77,7 +80,7 @@ def _configure_logging(ctx: typer.Context, verbose: int, quiet: bool) -> None:
     ctx.ensure_object(dict)
     ctx.obj["log_path"] = path
     ctx.obj["quiet"] = quiet
-    log.debug("md2html %s 启动，verbose=%d quiet=%s", __version__, verbose, quiet)
+    log.debug("dtc %s 启动，verbose=%d quiet=%s", __version__, verbose, quiet)
 
 
 VerboseOpt = Annotated[
@@ -108,7 +111,7 @@ class _RootGroup(typer.core.TyperGroup):
     """让 -v / -q 写在子命令之后同样生效。
 
     click 的 MultiCommand 一旦识别出子命令，就把剩余选项全交给子命令解析，
-    于是 `md2html build -v` 会报 Usage 错误。这里在父类解析之前，先把
+    于是 `dtc build -v` 会报 Usage 错误。这里在父类解析之前，先把
     属于根级的 -v / -q / --verbose / --quiet 从子命令的参数段里摘出来，
     交给根级 Option（唯一真相来源，定义在 main 上）处理。
     """
@@ -158,14 +161,14 @@ def main(
         typer.Option("--version", "-V", help="显示版本号后退出。", callback=_version_callback, is_eager=True),
     ] = False,
 ) -> None:
-    """md2html —— 把 Markdown 笔记仓库发布成静态 HTML 站点。
+    """dtc · diary toolchain —— 把 Markdown 笔记仓库发布成静态 HTML 站点。
 
-    配置全部来自仓库根下的 md2html.toml（找不到则用默认值，输出 dist/）。
-    日志同时写到 stderr 与日志文件（默认 ~/.cache/md2html/md2html.log，
-    可用环境变量 MD2HTML_LOG_DIR 改位置）；文件里恒为 DEBUG，比控制台更细。
+    配置全部来自仓库根下的 dtc.toml（找不到则用默认值，输出 dist/）。
+    日志同时写到 stderr 与日志文件（默认 ~/.cache/dtc/dtc.log，
+    可用环境变量 DTC_LOG_DIR 改位置）；文件里恒为 DEBUG，比控制台更细。
     """
     # 日志只在根回调配一次。-v/-q 设了 is_eager，先于子命令回调解析，
-    # 所以写在子命令之后（md2html build -v）同样生效；子命令不重复配置、不重复接参。
+    # 所以写在子命令之后（dtc build -v）同样生效；子命令不重复配置、不重复接参。
     _configure_logging(ctx, verbose, quiet)
 
 
@@ -222,12 +225,12 @@ def _check_paths(config, source_dir: Path) -> None:
 
 
 def _config_search_ceiling() -> Path:
-    """配置查找的上限目录，仅由测试环境变量 MD2HTML_TEST_CEILING 指定。
+    """配置查找的上限目录，仅由测试环境变量 DTC_TEST_CEILING 指定。
 
     正常使用时恒为 None（一路找到文件系统根）。存在的原因是测试必须能
     把查找范围关进 tmp_path，否则在开发者机器上会读到更上层的真实配置。
     """
-    raw = os.environ.get("MD2HTML_TEST_CEILING")
+    raw = os.environ.get("DTC_TEST_CEILING")
     return Path(raw) if raw else None
 
 
@@ -252,10 +255,10 @@ def build_cmd(
     """把源目录里的 Markdown 批量转成 HTML，写进配置指定的输出目录。
 
     渲染选项（output / highlight / styles / escape_html / hard_wrap /
-    recursive / ignore）一律从 md2html.toml 读取；配置文件从源目录起逐级
+    recursive / ignore）一律从 dtc.toml 读取；配置文件从源目录起逐级
     向上查找。
 
-    忽略规则写在 md2html.toml 的 ignore 里，只认两种写法：目录名
+    忽略规则写在 dtc.toml 的 ignore 里，只认两种写法：目录名
     （"private/"，末尾斜杠 = 仅目录）和文件名（"draft.md"，文件与同名
     目录都算）。两者都匹配任意层级，加前导 / 则只匹配根下那一段；
     加 ! 取反把前面规则排除的救回来。**没有通配符**——"*" "?" "**"
@@ -263,15 +266,15 @@ def build_cmd(
     始终启用：GFM（表格/任务列表/脚注/删除线）、Obsidian Callout、
     Mermaid 代码块、KaTeX 公式，并注入对应的前端资源。
 
-    $ md2html build                # 在当前仓库下构建
-    $ md2html build notes          # 指定子目录
+    $ dtc build                # 在当前仓库下构建
+    $ dtc build notes          # 指定子目录
     """
     source_dir = Path(input)
     if source_dir.is_file():
-        typer.echo(
+        ui.failure(
             f"error: {source_dir} 是文件，但 build 只接受目录。"
             "把这篇笔记所在目录作为输入即可（会一并转该目录下的其他 Markdown）",
-            err=True,
+            stderr=True,
         )
         raise typer.Exit(code=2)
     try:
@@ -279,7 +282,7 @@ def build_cmd(
         config = load_config(config_path)
     except ConfigError as exc:
         log.error("配置不可用: %s", exc)
-        typer.echo(f"error: 配置有误 —— {exc}", err=True)
+        ui.failure(f"error: 配置有误 —— {exc}", stderr=True)
         raise typer.Exit(code=2) from None
 
     # 配置里的路径/开关在使用前就要成立。放到转换中途才失败，会让用户拿到
@@ -290,7 +293,7 @@ def build_cmd(
         _check_paths(config, source_dir)
     except ConfigError as exc:
         log.error("配置路径不可用: %s", exc)
-        typer.echo(f"error: 配置有误 —— {exc}", err=True)
+        ui.failure(f"error: 配置有误 —— {exc}", stderr=True)
         raise typer.Exit(code=2) from None
 
     log.info(
@@ -325,7 +328,7 @@ def build_cmd(
         )
     except ValueError as exc:
         log.error("目录参数无效: %s", exc)
-        typer.echo(f"error: {exc}", err=True)
+        ui.failure(f"error: {exc}", stderr=True)
         raise typer.Exit(code=2) from None
 
     progress.close()
@@ -350,7 +353,7 @@ def _note_log_path(ctx: typer.Context) -> None:
         return
     if ctx.obj.get("quiet"):
         return
-    typer.echo(f"log: {path}", err=True)
+    ui.note(f"log: {path}", stderr=True)
 
 
 def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
@@ -358,12 +361,12 @@ def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
     ok = len(outcome.succeeded)
     bad = outcome.failed_count
     if ok == 0 and bad == 0:
-        typer.echo(f"nothing to convert: 目录里没有 Markdown 文件（输出目录 {output_dir} 未改动）")
+        ui.warning(f"nothing to convert: 目录里没有 Markdown 文件（输出目录 {output_dir} 未改动）")
         return
 
-    typer.echo(f"written: {ok} 个文件 -> {output_dir}")
+    ui.label("written:", f" {ok} 个文件 -> {output_dir}", style=ui.OK_STYLE)
     for src, reason in outcome.failed:
-        typer.echo(f"  failed: {src.name} —— {reason}", err=True)
+        ui.failure(f"  failed: {src.name} —— {reason}", stderr=True)
 
     notes: list[str] = []
     if outcome.skipped_dirs:
@@ -375,16 +378,16 @@ def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
     if outcome.ignored:
         notes.append(f"{outcome.ignored} 个被 ignore 规则排除的 .md")
     if notes:
-        typer.echo("skipped: " + "、".join(notes))
+        ui.label("skipped:", " " + "、".join(notes), style=ui.WARN_STYLE)
 
     if config_path is None:
-        typer.echo("config: 未找到 md2html.toml，使用默认配置（output=dist）")
+        ui.note("config: 未找到 dtc.toml，使用默认配置（output=dist）")
 
     if bad:
-        typer.echo(f"done: 成功 {ok}，失败 {bad}（失败文件未产出 .html）", err=True)
+        ui.failure(f"done: 成功 {ok}，失败 {bad}（失败文件未产出 .html）", stderr=True)
         log.warning("批次结束：成功 %d，失败 %d", ok, bad)
     else:
-        typer.echo(f"done: 全部 {ok} 个文件转换成功")
+        ui.label("done:", f" 全部 {ok} 个文件转换成功", style=ui.OK_STYLE)
         log.info("批次结束：全部成功 %d 个", ok)
 
 
@@ -403,20 +406,20 @@ def diagnose_cmd(
     是否符合时间号命名；标准日记是否误用了时间号命名；任何未预期的
     内容（多余文件、子目录、隐藏条目、符号链接）；以及每篇日记开头的
     YAML Frontmatter（必需字段、类型、可选值、短篇无 title、wip 只许真值、
-    ocr/asr 尚未人工检查等）。根下的 md2html.toml 与以 . 开头的版本控制
+    ocr/asr 尚未人工检查等）。根下的 dtc.toml 与以 . 开头的版本控制
     设施不算日记内容，不参与检查。
 
     -o 指定一个**目录**，报告按当天日期命名为 diagnose_YYYY-MM-DD.md；
     结构健康时即使给了 -o 也不写文件。
 
-    md2html.toml 里可写 diagnose_exclude 指定不检查的路径（目录整棵跳过、
+    dtc.toml 里可写 diagnose_exclude 指定不检查的路径（目录整棵跳过、
     单文件跳过），与 build 的 ignore 互不影响；只读这一个键，配置其它地方
     写错不影响体检。不关心渲染选项。
 
     发现问题退出码 1（便于 CI 感知），结构健康退出码 0。
 
-    $ md2html diagnose            # 检查当前仓库
-    $ md2html diagnose notes      # 指定目录
+    $ dtc diagnose            # 检查当前仓库
+    $ dtc diagnose notes      # 指定目录
     """
     root = Path(input)
     excludes, warning = load_diagnose_excludes(
@@ -424,26 +427,26 @@ def diagnose_cmd(
     )
     if warning:
         # 非致命：配置坏不应挡住体检，但也不能悄悄不应用排除项
-        typer.echo(f"diagnose: {warning}", err=True)
+        ui.warning(f"diagnose: {warning}", stderr=True)
         log.warning("diagnose 排除项不可用: %s", warning)
     report = check_repository(root, excludes=excludes)
     log.info("diagnose: 源目录 %s（%s）", root, report.summary())
 
     if report.ok:
-        typer.echo(f"diagnose: 结构健康（{report.summary()}），未发现问题")
+        ui.label("diagnose:", f" 结构健康（{report.summary()}），未发现问题", style=ui.OK_STYLE)
         if report.excluded:
-            typer.echo(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查")
+            ui.note(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查")
         _note_log_path(ctx)
         return
 
-    typer.echo(
+    ui.failure(
         f"diagnose: 发现 {len(report.issues)} 处问题（{report.summary()}）",
-        err=True,
+        stderr=True,
     )
     for issue in report.issues:
-        typer.echo(f"  {issue.rel.as_posix()} —— {issue.message}", err=True)
+        ui.warning(f"  {issue.rel.as_posix()} —— {issue.message}", stderr=True)
     if report.excluded:
-        typer.echo(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查", err=True)
+        ui.note(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查", stderr=True)
     # 只有真有体检问题才落盘；健康时 -o 被忽略（不产生空报告文件）
     if output is not None:
         _write_diagnose_report(report, Path(output))
@@ -463,9 +466,9 @@ def _write_diagnose_report(report, out_dir: Path) -> None:
         path.write_text(render_diagnose_report(report, now), encoding="utf-8")
     except OSError as exc:
         log.error("体检报告写入失败: %s", exc)
-        typer.echo(f"error: 无法写出体检报告 {path} —— {exc}", err=True)
+        ui.failure(f"error: 无法写出体检报告 {path} —— {exc}", stderr=True)
         raise typer.Exit(code=2) from None
-    typer.echo(f"report: {path}")
+    ui.label("report:", f" {path}", style=ui.OK_STYLE)
     log.info("体检报告已写出: %s（%d 处问题）", path, len(report.issues))
     # 报告落在检查目录内部时，下次体检会把它当成「未预期的内容」。
     # 不擅自改文件名或位置（那是用户指定的），只提醒一句。
@@ -474,10 +477,10 @@ def _write_diagnose_report(report, out_dir: Path) -> None:
     except ValueError:
         pass
     else:
-        typer.echo(
+        ui.warning(
             "hint: 报告写在检查目录内，下次 diagnose 会把它当未预期内容；"
             "建议 -o 指向目录外，或把该文件加进 diagnose_exclude",
-            err=True,
+            stderr=True,
         )
 
 
@@ -486,12 +489,12 @@ def plugins_cmd(
     ctx: typer.Context,
 ) -> None:
     """列出启用的扩展语法：内置 GFM 插件与本工具自研扩展。"""
-    typer.echo("[builtin]")
+    ui.heading("[builtin]")
     for name in DEFAULT_PLUGINS:
-        typer.echo(f"  {name}")
-    typer.echo("[extension]")
+        ui.emit(f"  {name}")
+    ui.heading("[extension]")
     for name, func in EXTENSIONS.items():
-        typer.echo(f"  {name}  ({func.__module__})")
+        ui.label(f"  {name}", f"  ({func.__module__})", style="cyan")
     log.debug("plugins 列出完毕: 内置 %d 项，自研 %d 项", len(DEFAULT_PLUGINS), len(EXTENSIONS))
     _note_log_path(ctx)
 

@@ -4,7 +4,7 @@
 ``<div class="mermaid">``），排版画图一律交给浏览器加载 CDN 脚本完成。
 所以这一层唯一职责是「往页面里加几行 link/script」，不下载也不内嵌库文件。
 
-片段模式同样注入：``md2html x.md > out.html`` 存下来双击即能看到渲染结果。
+片段模式同样注入：``dtc x.md > out.html`` 存下来双击即能看到渲染结果。
 若把片段嵌进已有 KaTeX/Mermaid 的宿主页面，会重复加载——这是有意取舍，
 换取「产物永远自成一体」。
 
@@ -27,7 +27,7 @@ _CDN = "https://unpkg.com"
 #: 前缀，core._scope() 用它裹住正文——三处必须一致，改名字要同步改 CSS。
 #: 原本住在 constants.py，那个模块的唯一任务是打破 assets <-> syntax 的
 #: 导入环；高亮改为前端方案后 syntax 模块已删除，环不复存在，收回这里。
-SCOPE_CLASS = "md2html"
+SCOPE_CLASS = "dtc"
 
 KATEX_VERSION = "0.16.9"
 MERMAID_VERSION = "11"
@@ -70,7 +70,7 @@ HIGHLIGHT_JS = f"{_CDN}/@highlightjs/cdn-assets@{HIGHLIGHT_VERSION}/highlight.mi
 #: 可选高亮主题的白名单。名字即 cdnjs 上 styles/ 下的文件名（不含 .css）。
 #:
 #: 这张表是**权威清单**，不是提示用的建议列表：config 层拿它校验
-#: md2html.toml 里的 highlight 值，不在表内直接报错退出 2。
+#: dtc.toml 里的 highlight 值，不在表内直接报错退出 2。
 #:
 #: 为什么必须校验：拼错的主题名会被原样拼成 URL，cdnjs 返回 404，页面
 #: 拿到空样式表——代码块不报错、不抛异常，只是安静地没有颜色。产物
@@ -145,12 +145,12 @@ def katex_bootstrap() -> str:
         "<script>\n"
         "document.addEventListener('DOMContentLoaded',function(){"
         "if(typeof window.katex==='undefined'||typeof window.katex.render!=='function'){"
-        "console.warn('[md2html] KaTeX 未加载，公式保持原文（检查 CDN 是否可达）');"
+        "console.warn('[dtc] KaTeX 未加载，公式保持原文（检查 CDN 是否可达）');"
         "return;}"
         "document.querySelectorAll('.math').forEach(function(el){"
         "try{window.katex.render(el.textContent,el,{"
         "displayMode:el.tagName==='DIV',throwOnError:false});}"
-        "catch(e){console.warn('[md2html] 公式渲染失败:',e&&e.message);}"
+        "catch(e){console.warn('[dtc] 公式渲染失败:',e&&e.message);}"
         "});"
         "});\n"
         "</script>\n"
@@ -161,7 +161,7 @@ def highlight_bootstrap() -> str:
     """hljs 解析完成后，只渲染本工具产出的代码块。
 
     为什么需要这段脚本而不是 hljs 的自动初始化：产物正文被裹在
-    ``<div class="md2html">`` 里（见 core._scope），页面可能还嵌着别人的
+    ``<div class="dtc">`` 里（见 core._scope），页面可能还嵌着别人的
     代码块。把选择器收到本工具自己产出的节点上，才不会去动宿主的代码。
 
     用 defer + DOMContentLoaded 双保险：hljs 是 defer 脚本，执行时文档已
@@ -176,7 +176,7 @@ def highlight_bootstrap() -> str:
         "<script>\n"
         "document.addEventListener('DOMContentLoaded',function(){"
         "if(typeof window.hljs==='undefined'||typeof window.hljs.highlightElement!=='function'){"
-        "console.warn('[md2html] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
+        "console.warn('[dtc] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
         "return;}"
         # 只处理带 language-* 的代码块。**必须**跳过没有语言类的：
         # hljs.highlightElement 在元素无 language-* 时会走自动猜测
@@ -192,7 +192,7 @@ def highlight_bootstrap() -> str:
         # 只有 node --check 抓得到（test_katex_bootstrap_is_valid_js 覆盖）。
         f'document.querySelectorAll(".{SCOPE_CLASS} pre>code[class*=\'language-\']").forEach(function(el){{'
         "try{window.hljs.highlightElement(el);}"
-        "catch(e){console.warn('[md2html] 代码块高亮失败:',e&&e.message);}"
+        "catch(e){console.warn('[dtc] 代码块高亮失败:',e&&e.message);}"
         "});"
         "});\n"
         "</script>\n"
@@ -205,17 +205,17 @@ def mermaid_bootstrap() -> str:
         '<script type="module">\n'
         f"import mermaid from '{MERMAID_ESM}';\n"
         "mermaid.initialize({startOnLoad:false});\n"
-        "try{await mermaid.run({querySelector:'div.mermaid[data-md2html-mermaid]'});}"
-        "catch(e){console.warn('[md2html] Mermaid 渲染失败，图源保持原文:',e&&e.message);}\n"
+        "try{await mermaid.run({querySelector:'div.mermaid[data-dtc-mermaid]'});}"
+        "catch(e){console.warn('[dtc] Mermaid 渲染失败，图源保持原文:',e&&e.message);}\n"
         "</script>\n"
     )
 
 
 def _anchor_scope(css: str) -> str:
-    """给每条规则的**首个** .md2html 选择器套上 :is()，使其以作用域根自身为准。
+    """给每条规则的**首个** .dtc 选择器套上 :is()，使其以作用域根自身为准。
 
     只替换第一个出现处：后续出现的是真正的后代约束（如
-    ".md2html .callout-content .callout" 的嵌套间距），必须保留。
+    ".dtc .callout-content .callout" 的嵌套间距），必须保留。
     """
     out: list[str] = []
     for line in css.splitlines():
@@ -237,12 +237,12 @@ def callout_style() -> str:
     体积约 5KB，换来的是「双击即所见」。
     """
     css = CALLOUT_CSS_PATH.read_text(encoding="utf-8").strip()
-    # 把样式表锚在 .md2html 上，但不写成 ":where(.md2html){...}" 那种嵌套：
-    # 样式表内部规则自带 .md2html 前缀，嵌套会展开成
-    # ":where(.md2html) .md2html .callout"，要求 .md2html 嵌套在自身之内，
+    # 把样式表锚在 .dtc 上，但不写成 ":where(.dtc){...}" 那种嵌套：
+    # 样式表内部规则自带 .dtc 前缀，嵌套会展开成
+    # ":where(.dtc) .dtc .callout"，要求 .dtc 嵌套在自身之内，
     # 永不命中，callout 会静默丢掉全部颜色。@scope 也不行——本沙盒的 Chrome
     # 尚不支持，整块规则被丢弃。
-    # 这里改成逐条把首个 .md2html 换成 :is(.md2html)：外壳不存在时整条失配
+    # 这里改成逐条把首个 .dtc 换成 :is(.dtc)：外壳不存在时整条失配
     # （不污染宿主页面），存在时 :is() 不增加特异性，用户主题仍能覆盖。
     css = _anchor_scope(css)
 
@@ -337,13 +337,13 @@ MERMAID_CSS = """
    white-space/monospace。这里只保证一件事：JS 没跑成（断网、CDN 被拦）
    时，宿主里剩下的图源仍按代码排版可读。渲染完成后该规则立即失效，
    不会作用于 svg。 */
-.md2html div.mermaid:not([data-processed]) {
+.dtc div.mermaid:not([data-processed]) {
 	white-space: pre;
-	font-family: var(--md2html-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-family: var(--dtc-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 	font-size: 0.9em;
 }
 
-.md2html div.mermaid[data-processed] {
+.dtc div.mermaid[data-processed] {
 	text-align: center;
 }
 """

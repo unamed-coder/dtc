@@ -1,4 +1,4 @@
-"""仓库级配置 md2html.toml 的加载、查找与校验。
+"""仓库级配置 dtc.toml 的加载、查找与校验。
 
 这里覆盖的是「配置写错时能不能被抓到」——这类问题一旦漏过去，用户拿到
 的是一份看起来正常、实际样式全错的产物，比直接报错难查得多。
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from md2html.config import (
+from dtc.config import (
     CONFIG_FILENAME,
     DEFAULTS,
     ConfigError,
@@ -198,7 +198,7 @@ def test_find_config_prefers_nearest(tmp_path: Path):
 
 def test_example_config_in_repo_is_valid(tmp_path: Path):
     """仓库里那份示例配置本身必须能过校验——文档里的错配置最坑人。"""
-    sample = Path(__file__).resolve().parent.parent / "md2html.toml.example"
+    sample = Path(__file__).resolve().parent.parent / "dtc.toml.example"
     if not sample.exists():
         pytest.skip("示例配置未提供")
     cfg = load_config(sample)
@@ -240,7 +240,7 @@ def test_unknown_highlight_theme_is_rejected(tmp_path: Path, value: str):
 
 def test_every_listed_theme_has_a_url(tmp_path: Path):
     """白名单里每个都能拼出 URL——防有人改了表却漏改拼装函数。"""
-    from md2html.assets import HIGHLIGHT_THEMES, highlight_theme_url
+    from dtc.assets import HIGHLIGHT_THEMES, highlight_theme_url
 
     for name in HIGHLIGHT_THEMES:
         url = highlight_theme_url(name)

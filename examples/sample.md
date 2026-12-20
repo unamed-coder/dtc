@@ -1,4 +1,4 @@
-# md2html 示例
+# dtc 示例
 
 这是一段**最小可用**的示例文档，用来演示 CLI 的转换效果。
 
@@ -49,7 +49,7 @@ def hello(name: str) -> str:
 
 ```mermaid
 graph TD
-  A[写 Markdown] --> B{md2html convert}
+  A[写 Markdown] --> B{dtc build}
   B --> C[浏览器渲染]
   B -- 出错 --> D[看 stderr]
 ```

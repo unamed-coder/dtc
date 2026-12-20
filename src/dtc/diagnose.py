@@ -1,4 +1,4 @@
-r"""日记仓库结构健康检查（``md2html diagnose``）。
+r"""日记仓库结构健康检查（``dtc diagnose``）。
 
 术语
 ====
@@ -39,13 +39,13 @@ r"""日记仓库结构健康检查（``md2html diagnose``）。
 ==========
 
 根下以 ``.`` 开头的条目（``.git``、``.gitignore`` 等版本控制设施）和
-``md2html.toml``（本工具自己的配置）不算日记内容，不参与检查。
+``dtc.toml``（本工具自己的配置）不算日记内容，不参与检查。
 **录目录与日期目录内部的隐藏条目不豁免**，一律按未预期内容报告。
 
 排除清单
 ========
 
-``md2html.toml`` 里的 ``diagnose_exclude`` 是**独立字段**，与 build 用的
+``dtc.toml`` 里的 ``diagnose_exclude`` 是**独立字段**，与 build 用的
 ``ignore`` 各管各的：前者决定"哪些路径不参与体检"，后者决定"哪些 .md
 不发布"。语义是反的，共用一份表改一边会悄悄改变另一边的行为。
 
@@ -54,7 +54,7 @@ r"""日记仓库结构健康检查（``md2html diagnose``）。
 一条提示"。体检恰恰该在这种时候还能告诉你仓库结构有没有坏。
 
 相对路径按**配置文件所在目录**解析（与 styles 一致）；写目录则整棵跳过，
-写单文件则跳过该文件。``.`` 开头条目与 ``md2html.toml`` 的内置豁免保留。
+写单文件则跳过该文件。``.`` 开头条目与 ``dtc.toml`` 的内置豁免保留。
 """
 
 from __future__ import annotations
@@ -84,16 +84,16 @@ _VOLUME_NAME = re.compile(r"^\d{2}$")
 _TIME_NUMBER_SHAPE = re.compile(r"^\d{6}[A-Za-z]{3}$")
 
 #: 根目录下不算日记内容的名字
-_ROOT_EXEMPT = frozenset({"md2html.toml"})
+_ROOT_EXEMPT = frozenset({"dtc.toml"})
 
-#: md2html.toml 里 diagnose 专属的排除字段
+#: dtc.toml 里 diagnose 专属的排除字段
 _EXCLUDE_KEY = "diagnose_exclude"
 
 
 def load_diagnose_excludes(
     root: Path, *, stop_at: Path | None = None
 ) -> tuple[frozenset[Path], str | None]:
-    """只读 md2html.toml 的 diagnose_exclude，返回 (绝对路径集合, 提示)。
+    """只读 dtc.toml 的 diagnose_exclude，返回 (绝对路径集合, 提示)。
 
     刻意不走 ``load_config``：它会对未知字段、类型、主题名做严格校验并抛错，
     而体检应当在配置本身有问题时依然可用。这里只认那一个键，其余一概不
@@ -109,7 +109,7 @@ def load_diagnose_excludes(
         with path.open("rb") as fh:
             raw = tomllib.load(fh)
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        return frozenset(), f"md2html.toml 无法解析（{exc}），本次不应用 {_EXCLUDE_KEY}"
+        return frozenset(), f"dtc.toml 无法解析（{exc}），本次不应用 {_EXCLUDE_KEY}"
 
     value = raw.get(_EXCLUDE_KEY)
     if value is None:
@@ -340,7 +340,7 @@ def render_diagnose_report(
     """
     stamp = now or datetime.now().astimezone()
     lines = [
-        "# md2html diagnose 体检报告",
+        "# dtc diagnose 体检报告",
         "",
         f"- 检查目录：`{report.root.resolve()}`",
         f"- 生成时间：{stamp:%Y-%m-%d %H:%M:%S %z}",

@@ -13,17 +13,17 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from md2html import core
-from md2html.batch import (
+from dtc import core
+from dtc.batch import (
     HTML_SUFFIX,
     BatchOutcome,
     convert_directory,
     is_markdown,
     plan_targets,
 )
-from md2html.cli import app
-from md2html.logging import reset_cli_logging
-from md2html.progress import (
+from dtc.cli import app
+from dtc.logging import reset_cli_logging
+from dtc.progress import (
     LogProgress,
     NullProgress,
     ProgressLike,
@@ -35,9 +35,9 @@ runner = CliRunner()
 
 @pytest.fixture(autouse=True)
 def _confine_config_search(tmp_path, monkeypatch):
-    """把 md2html.toml 向上查找关进本次用例的临时目录，避免串到真实配置。"""
-    monkeypatch.setenv("MD2HTML_TEST_CEILING", str(tmp_path))
-    monkeypatch.setenv("MD2HTML_LOG_DIR", str(tmp_path / "logs"))
+    """把 dtc.toml 向上查找关进本次用例的临时目录，避免串到真实配置。"""
+    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
+    monkeypatch.setenv("DTC_LOG_DIR", str(tmp_path / "logs"))
 
 
 
@@ -48,8 +48,8 @@ def _isolate(tmp_path_factory, monkeypatch):
     一开始放在 tmp_path/"logs"，结果它自己被 plan_targets 当成子目录统计，
     把"1 个子目录"变成"2 个"——测试隔离目录污染了被测目录。
     """
-    logdir = tmp_path_factory.mktemp("md2html-logs")
-    monkeypatch.setenv("MD2HTML_LOG_DIR", str(logdir))
+    logdir = tmp_path_factory.mktemp("dtc-logs")
+    monkeypatch.setenv("DTC_LOG_DIR", str(logdir))
     yield
     reset_cli_logging()
 
@@ -213,14 +213,14 @@ def test_make_progress_disabled_is_null():
 
 
 def test_make_progress_non_tty_is_log(monkeypatch):
-    monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: False)
-    # 清掉前面用例残留的 md2html.progress 配置：get_logger 见到已配置的
+    monkeypatch.setattr("dtc.progress.sys.stderr.isatty", lambda: False)
+    # 清掉前面用例残留的 dtc.progress 配置：get_logger 见到已配置的
     # logger 会把级别抬到 DEBUG 并加 NullHandler 判定，导致本用例的
     # INFO 起始行行为受执行顺序影响。
-    for h in list(logging.getLogger("md2html.progress").handlers):
-        logging.getLogger("md2html.progress").removeHandler(h)
-    logging.getLogger("md2html.progress").propagate = True
-    logging.getLogger("md2html.progress").setLevel(logging.NOTSET)
+    for h in list(logging.getLogger("dtc.progress").handlers):
+        logging.getLogger("dtc.progress").removeHandler(h)
+    logging.getLogger("dtc.progress").propagate = True
+    logging.getLogger("dtc.progress").setLevel(logging.NOTSET)
     p = make_progress(enabled=True)
     assert isinstance(p, LogProgress)
     p.close()  # 不抛、且卸掉 handler
@@ -237,9 +237,9 @@ def test_rich_progress_actually_renders(monkeypatch):
 
     from rich.console import Console as RealConsole
 
-    from md2html.progress import RichProgress
+    from dtc.progress import RichProgress
 
-    monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: True)
+    monkeypatch.setattr("dtc.progress.sys.stderr.isatty", lambda: True)
     buf = io.StringIO()
     holder: dict[str, RealConsole] = {}
 
@@ -249,7 +249,7 @@ def test_rich_progress_actually_renders(monkeypatch):
         holder["c"] = c
         return c
 
-    monkeypatch.setattr("md2html.progress.Console", _make_console)
+    monkeypatch.setattr("dtc.progress.Console", _make_console)
     p = RichProgress()
     assert p.colored is True
     assert p._inner.live.is_started is False, "add_task 之前不应启动"
@@ -270,9 +270,9 @@ def test_rich_progress_close_is_idempotent(monkeypatch):
     """close() 调两次不能抛（异常路径上可能重复 close）。"""
     import io
 
-    from md2html.progress import RichProgress
+    from dtc.progress import RichProgress
 
-    monkeypatch.setattr("md2html.progress.Console", lambda *a, **kw: __import__("rich").console.Console(*a, file=io.StringIO(), **{k: v for k, v in kw.items() if k != "stderr"}))
+    monkeypatch.setattr("dtc.progress.Console", lambda *a, **kw: __import__("rich").console.Console(*a, file=io.StringIO(), **{k: v for k, v in kw.items() if k != "stderr"}))
     p = RichProgress()
     p.add_task("转换", total=1)
     p.close()
@@ -285,7 +285,7 @@ def test_make_progress_color_choice(monkeypatch, tmp_path):
 
     from rich.console import Console as RealConsole
 
-    import md2html.progress as P
+    import dtc.progress as P
 
     monkeypatch.setattr(P.sys.stderr, "isatty", lambda: True)
     seen: list[RealConsole | None] = []
@@ -311,14 +311,14 @@ def test_make_progress_color_choice(monkeypatch, tmp_path):
 
 def test_log_progress_survives_warning_level(capsys, monkeypatch):
     """降级进度行必须可见：控制台默认 WARNING 也不许把它静音。"""
-    monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: False)
-    # 清掉前面用例残留的 md2html.progress 配置：get_logger 见到已配置的
+    monkeypatch.setattr("dtc.progress.sys.stderr.isatty", lambda: False)
+    # 清掉前面用例残留的 dtc.progress 配置：get_logger 见到已配置的
     # logger 会把级别抬到 DEBUG 并加 NullHandler 判定，导致本用例的
     # INFO 起始行行为受执行顺序影响。
-    for h in list(logging.getLogger("md2html.progress").handlers):
-        logging.getLogger("md2html.progress").removeHandler(h)
-    logging.getLogger("md2html.progress").propagate = True
-    logging.getLogger("md2html.progress").setLevel(logging.NOTSET)
+    for h in list(logging.getLogger("dtc.progress").handlers):
+        logging.getLogger("dtc.progress").removeHandler(h)
+    logging.getLogger("dtc.progress").propagate = True
+    logging.getLogger("dtc.progress").setLevel(logging.NOTSET)
     p = make_progress(enabled=True)
     t = p.add_task("转换", total=2)
     p.advance(t)
@@ -333,8 +333,8 @@ def test_log_progress_close_removes_handler(monkeypatch):
     """close 后 handler 必须卸干净，避免后续输出重复或写进已关闭的流。"""
     import logging
 
-    monkeypatch.setattr("md2html.progress.sys.stderr.isatty", lambda: False)
-    name = "md2html.progress"
+    monkeypatch.setattr("dtc.progress.sys.stderr.isatty", lambda: False)
+    name = "dtc.progress"
     before = len(logging.getLogger(name).handlers)
     p = make_progress(enabled=True)
     assert len(logging.getLogger(name).handlers) == before + 1
@@ -346,7 +346,7 @@ def test_log_progress_close_removes_handler(monkeypatch):
 
 
 def _cfg(tmp_path: Path, body: str = 'output = "out"\nrecursive = false\n') -> None:
-    (tmp_path / "md2html.toml").write_text(body, encoding="utf-8")
+    (tmp_path / "dtc.toml").write_text(body, encoding="utf-8")
 
 
 def test_cli_success_exit_zero(tree, tmp_path):
