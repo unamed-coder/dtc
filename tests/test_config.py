@@ -249,3 +249,55 @@ def test_every_listed_theme_has_a_url(tmp_path: Path):
         url = highlight_theme_url(name)
         assert name in url
         assert url.endswith(".min.css")
+
+
+# ---------- 导入期自检 ----------
+
+
+def test_selfcheck_passes_for_current_tables():
+    """当前 FIELDS / DEFAULTS / Config 三者是对齐的。"""
+    from dtc import config as config_mod
+
+    config_mod.check_fields_documented()
+
+
+def test_selfcheck_detects_key_mismatch(monkeypatch):
+    from dtc import config as config_mod
+
+    monkeypatch.setitem(DEFAULTS, "extra_field", 1)
+    with pytest.raises(RuntimeError, match="配置字段与默认值不一致"):
+        config_mod.check_fields_documented()
+
+
+@pytest.mark.parametrize(
+    "key,bad",
+    [
+        ("escape_html", 1),      # bool 是 int 子类，但默认值不能是 1
+        ("output", True),        # bool 也不能冒充 str
+        ("styles", "a.css"),     # 数组字段的默认值不能是字符串
+    ],
+)
+def test_selfcheck_detects_default_type_mismatch(monkeypatch, key, bad):
+    """自检要真的校验默认值类型，而不是只比键名。"""
+    from dtc import config as config_mod
+
+    monkeypatch.setitem(DEFAULTS, key, bad)
+    with pytest.raises(RuntimeError, match="类型与声明不一致"):
+        config_mod.check_fields_documented()
+
+
+def test_load_config_does_not_share_default_lists(monkeypatch, tmp_path: Path):
+    """DEFAULTS 里的数组是模块级可变对象，加载时必须是独立副本。"""
+    from dtc import config as config_mod
+
+    seen: list = []
+    original = config_mod._normalize_styles
+
+    def spy(value, root, path):
+        seen.append(value)
+        return original(value, root, path)
+
+    monkeypatch.setattr(config_mod, "_normalize_styles", spy)
+    config_mod.load_config(_write(tmp_path, 'output = "site"\n'))
+    assert seen and seen[0] is not DEFAULTS["styles"]
+    assert DEFAULTS["styles"] == [] and DEFAULTS["ignore"] == []

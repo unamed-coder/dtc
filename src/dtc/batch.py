@@ -73,7 +73,9 @@ class _Plan:
     ignored: int
 
     def __iter__(self):
-        # 兼容旧的四元解包写法 (pairs, skipped_dirs, skipped_files, ignored)
+        # 兼容旧的四元解包写法 (pairs, skipped_dirs, skipped_files, ignored)。
+        # 刻意不含 ignored_dirs：加了就变成五元，会把现有调用方全部打断。
+        # 这个兼容层是历史包袱，新代码请直接访问字段。
         return iter((self.pairs, self.skipped_dirs, self.skipped_files, self.ignored))
 
 
@@ -84,8 +86,12 @@ def plan_targets(
     recursive: bool = False,
     ignore: tuple[Pattern, ...] = (),
     output_is_inside: bool = False,
-) -> tuple[list[tuple[Path, Path]], int, int, int]:
+) -> _Plan:
     """列出本批要转换的 (源文件, 目标文件) 对，以及跳过的目录/文件/忽略计数。
+
+    返回 :class:`_Plan`；``__iter__`` 只为旧调用方保留四元解包
+    (pairs, skipped_dirs, skipped_files, ignored)，会丢掉 ignored_dirs。
+    新代码一律读字段，别用解包。
 
     只遍历、不写盘，方便测试单独校验命名与跳过计数。遍历结果按源文件路径
     排序，保证多平台下产物顺序与日志顺序稳定。

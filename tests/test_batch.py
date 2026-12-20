@@ -100,6 +100,29 @@ def test_plan_targets_is_sorted(tmp_path):
     assert [p.name for p, _ in pairs] == ["a.md", "b.md", "c.md"]
 
 
+def test_plan_targets_returns_plan_with_all_counts(tmp_path):
+    """返回的是 _Plan：五类计数都在字段上，四元解包会丢 ignored_dirs。"""
+    from dtc.batch import _Plan
+    from dtc.ignore import compile_patterns
+
+    (tmp_path / "a.md").write_text("# a\n", encoding="utf-8")
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "b.md").write_text("# b\n", encoding="utf-8")
+    plan = plan_targets(
+        tmp_path, tmp_path / "out", recursive=True,
+        ignore=compile_patterns(["private/"], "test"),
+    )
+    assert isinstance(plan, _Plan)
+    assert plan.ignored_dirs == 1
+    assert [p.name for p, _ in plan.pairs] == ["a.md"]
+    # 兼容解包仍在，且顺序与历史一致
+    pairs, skipped_dirs, skipped_files, ignored = plan
+    assert pairs == plan.pairs
+    assert (skipped_dirs, skipped_files, ignored) == (
+        plan.skipped_dirs, plan.skipped_files, plan.ignored
+    )
+
+
 # ---------- 批量转换核心 ----------
 
 

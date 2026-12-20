@@ -167,7 +167,13 @@ def load_config(path: Path | None) -> Config:
         raise ConfigError(f"{path} 顶层必须是 TOML 表（key = value 形式）")
 
     _check_unknown(raw, path)
-    values = dict(DEFAULTS)
+    # DEFAULTS 里的数组是模块级可变对象，浅拷贝会把同一个 list 带进本次结果；
+    # 一旦后续有代码往 values[key] 里追加，就会污染全局默认配置。逐项复制，
+    # 让每次加载都拿到独立副本。
+    values = {
+        key: list(value) if isinstance(value, list) else value
+        for key, value in DEFAULTS.items()
+    }
     for key, value in raw.items():
         if key in OTHER_FIELDS:
             continue
@@ -216,20 +222,33 @@ def _did_you_mean(name: str) -> str | None:
     return None
 
 
+def _matches_declared_type(kind: type, value: Any) -> bool:
+    """裸类型判定，让 _check_type 与导入期自检共用同一套口径。
+
+    bool 是 int 的子类，布尔字段必须显式只认真 bool；其余按声明的 type
+    直接 isinstance。用 ``is`` 比较 kind 而不是 isinstance，保证两条路径
+    对「声明的是哪种字段」的判断完全一致，不会一边放行一边报错。
+    """
+    if kind is bool:
+        return isinstance(value, bool)
+    if kind is str:
+        return isinstance(value, str)
+    if kind is list:
+        return isinstance(value, list)
+    return isinstance(value, kind)
+
+
+#: _check_type 报错时给各声明类型的人话标签
+_TYPE_LABELS = {bool: "布尔值", str: "字符串", list: "字符串数组"}
+
+
 def _check_type(key: str, value: Any, path: Path) -> None:
     """严格类型校验。bool 是 int 子类，所以 bool 字段遇到 int 要专门否掉。"""
     expected = FIELDS[key]
-    if expected is bool and not isinstance(value, bool):
+    if not _matches_declared_type(expected, value):
         raise ConfigError(
-            f"{path} 的 {key} 应为布尔值，实际是 {_type_name(value)}（{value!r}）"
-        )
-    if expected is str and not isinstance(value, str):
-        raise ConfigError(
-            f"{path} 的 {key} 应为字符串，实际是 {_type_name(value)}（{value!r}）"
-        )
-    if expected is list and not isinstance(value, list):
-        raise ConfigError(
-            f"{path} 的 {key} 应为字符串数组，实际是 {_type_name(value)}（{value!r}）"
+            f"{path} 的 {key} 应为{_TYPE_LABELS.get(expected, expected.__name__)}，"
+            f"实际是 {_type_name(value)}（{value!r}）"
         )
 
 
@@ -300,17 +319,27 @@ def _looks_like_url(value: str) -> bool:
 
 
 def check_fields_documented() -> None:
-    """自检：FIELDS 与 DEFAULTS 的键必须完全一致。
+    """自检：FIELDS / DEFAULTS / Config 三处手工同步必须一致。
 
-    dataclass 的字段由 FIELDS 推导，漏改一处就会让默认值与校验悄悄错位，
-    所以这里在导入期断言一次，比留到测试里更好定位。
+    Config 是手写的 dataclass，字段并不从 FIELDS 推导，所以漏改一处不会在
+    导入时自然暴露：默认值类型写错会让 _check_type 的口径与实际默认行为
+    分叉，字段漏加会让 load_config 少带一个值。导入期把键集合、默认值类型、
+    Config 字段名三件事一次对齐，比留到测试里更好定位。
     """
     if FIELDS.keys() != DEFAULTS.keys():
         missing = set(FIELDS) ^ set(DEFAULTS)
         raise RuntimeError(f"配置字段与默认值不一致：{sorted(missing)}")
 
-    hints = get_type_hints(Config)
     for name, kind in FIELDS.items():
+        default = DEFAULTS[name]
+        if not _matches_declared_type(kind, default):
+            raise RuntimeError(
+                f"配置默认值 {name} 的类型与声明不一致："
+                f"期望 {kind.__name__}，实际 {type(default).__name__}（{default!r}）"
+            )
+
+    hints = get_type_hints(Config)
+    for name in FIELDS:
         if name not in hints:
             raise RuntimeError(f"Config 缺少字段 {name}")
 
