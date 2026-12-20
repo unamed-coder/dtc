@@ -14,11 +14,8 @@ import tempfile
 
 import pytest
 
-from dtc.assets import (
-    KATEX_CSS,
-    MERMAID_ESM,
-    build_tail,
-)
+from dtc.assets import build_tail
+from dtc.core import RenderOptions, convert
 
 
 def _strip_injected(html: str) -> str:
@@ -27,7 +24,6 @@ def _strip_injected(html: str) -> str:
     html = _re.sub(r"<style\b.*?</style>", "", html, flags=_re.S)
     html = _re.sub(r"<script\b.*?</script>", "", html, flags=_re.S)
     return html
-from dtc.core import EXTENSIONS, RenderOptions, convert
 
 CALLOUT = "> [!warning] 小心\n> 正文内容\n"
 MERMAID = "```mermaid\ngraph TD\n  A-->B\n```\n"
@@ -315,7 +311,7 @@ def test_katex_renders_in_real_dom(tmp_path):
     )
     assert proc.returncode == 0, f"jsdom 运行失败: {proc.stderr}"
 
-    line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT ")), None)
+    line = next((cand for cand in proc.stdout.splitlines() if cand.startswith("RESULT ")), None)
     assert line, f"没有拿到结果: {proc.stdout} {proc.stderr}"
     out = json.loads(line[len("RESULT "):])
 
@@ -352,7 +348,7 @@ def test_katex_bootstrap_survives_missing_katex(tmp_path):
     )
     assert proc.returncode == 0, f"脚本不应抛崩: {proc.stderr}"
     out = json.loads(
-        next(l for l in proc.stdout.splitlines() if l.startswith("RESULT "))[7:]
+        next(cand for cand in proc.stdout.splitlines() if cand.startswith("RESULT "))[7:]
     )
     assert out["katex"] == 0
     assert out["warns"], "CDN 不通时应留下 warn 便于诊断"

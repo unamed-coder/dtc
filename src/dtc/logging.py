@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 __all__ = [
@@ -133,12 +134,10 @@ class _StderrHandler(logging.StreamHandler):
         pass
 
     def emit(self, record):
-        try:
+        # 被替换过的 stream 已关闭（pytest 每个用例结束都会关），
+        # 日志不能因此把程序搞挂。
+        with suppress(ValueError, OSError):
             super().emit(record)
-        except (ValueError, OSError):
-            # 被替换过的 stream 已关闭（pytest 每个用例结束都会关），
-            # 日志不能因此把程序搞挂。
-            pass
 
 
 def _make_console_handler(stream) -> logging.Handler:
@@ -179,10 +178,9 @@ def setup_cli_logging(verbose: int = 0, quiet: bool = False, *, stream=None) -> 
     # 重复配置时先清掉旧 handler，避免测试之间互相叠加导致重复行。
     for old in list(root.handlers):
         root.removeHandler(old)
-        try:
+        # 关不掉（已被别处关过 / 自定义 handler 抛异常）不该拖垮本次配置
+        with suppress(Exception):
             old.close()
-        except Exception:
-            pass
 
     if quiet:
         console_level = logging.ERROR      # -q 等价于 --log-level ERROR
@@ -216,10 +214,8 @@ def reset_cli_logging() -> None:
     root = logging.getLogger("dtc")
     for old in list(root.handlers):
         root.removeHandler(old)
-        try:
+        with suppress(Exception):
             old.close()
-        except Exception:
-            pass
     # 子 logger 一律只保留 NullHandler、级别交回继承。名字可能带前缀也可能
     # 不带（历史遗留的裸名），两种都清，否则残留的 DEBUG 会串到下一个用例。
     for child_name in list(logging.Logger.manager.loggerDict):

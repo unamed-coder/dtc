@@ -91,7 +91,7 @@ class Config:
         """别名：RenderOptions 用的名字是 highlight，保留以免调用处混淆。"""
         return self.highlight
 
-    def with_source(self, source_dir: Path) -> "Config":
+    def with_source(self, source_dir: Path) -> Config:
         """把 output 重锚到实际源目录旁，返回新 Config。
 
         只在用默认配置（source 为 None、output 是 cwd/dist）时重锚；读过
@@ -170,7 +170,7 @@ def load_config(path: Path | None) -> Config:
     # DEFAULTS 里的数组是模块级可变对象，浅拷贝会把同一个 list 带进本次结果；
     # 一旦后续有代码往 values[key] 里追加，就会污染全局默认配置。逐项复制，
     # 让每次加载都拿到独立副本。
-    values = {
+    values: dict[str, Any] = {
         key: list(value) if isinstance(value, list) else value
         for key, value in DEFAULTS.items()
     }

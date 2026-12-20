@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from typing import Protocol
+from typing import Literal, Protocol, cast
 
 from rich.console import Console
 from rich.progress import (
@@ -144,13 +144,20 @@ class RichProgress:
         # color_system 不写死 "standard"：显式指定会覆盖 rich 对 NO_COLOR
         # 环境变量的尊重（用户明确要求无颜色时必须听话）。只在 rich 自己
         # 判不出来（TERM=dumb / 未设）时才补成 standard。
+        # Console.__init__ 的 color_system 只接受这组字面量；探测结果是
+        # ColorSystem（str 枚举），运行时取值就在这个集合里，用 cast 把
+        # 「沿用自己的结论」这层意图写清楚，而不是把标注放宽成 str。
+        _ColorSystemArg = Literal["auto", "standard", "256", "truecolor", "windows"]
         if os.environ.get("NO_COLOR"):
             # 用户明确要求无颜色，最高优先级，直接关闭（沿用 rich 的规范）
-            color: str | None = None
+            color: _ColorSystemArg | None = None
         else:
             probe = Console(stderr=True, force_terminal=True)
             # rich 判不出颜色（TERM=dumb / 未设）时补 standard，否则沿用其结论
-            color = "standard" if probe.color_system is None else probe.color_system
+            color = cast(
+                "_ColorSystemArg | None",
+                "standard" if probe.color_system is None else probe.color_system,
+            )
         console = Console(stderr=True, force_terminal=True, color_system=color)
         # color_system 仍可能是 None（环境变量 NO_COLOR 被显式设置时 rich
         # 会强制关闭颜色，这是用户意愿，应当尊重）。此时条形图只会画成空白，

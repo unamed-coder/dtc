@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from dtc.batch import plan_targets
 from dtc.config import load_config
 from dtc.ignore import (
     IgnoreError,
@@ -21,7 +22,6 @@ from dtc.ignore import (
     compile_patterns,
     matches,
 )
-from dtc.batch import plan_targets
 
 
 def _c(raw: str):
@@ -321,9 +321,9 @@ def test_ignore_only_applies_to_markdown(tmp_path):
 
 def test_full_config_roundtrip_via_cli(tmp_path):
     """配置文件 → 实际产物，确认 ignore 真的少产出了文件。"""
+    from dtc.batch import convert_directory
     from dtc.config import find_config, load_config
     from dtc.core import RenderOptions
-    from dtc.batch import convert_directory
 
     _seed(tmp_path)
     # output 必须在源目录之外：递归模式下输出落在源内会被 batch 层拒绝，

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from pathlib import Path
 
 import pytest
@@ -22,7 +21,6 @@ from dtc.batch import (
     plan_targets,
 )
 from dtc.cli import app
-from dtc.logging import reset_cli_logging
 from dtc.progress import (
     LogProgress,
     NullProgress,
@@ -31,27 +29,6 @@ from dtc.progress import (
 )
 
 runner = CliRunner()
-
-
-@pytest.fixture(autouse=True)
-def _confine_config_search(tmp_path, monkeypatch):
-    """把 dtc.toml 向上查找关进本次用例的临时目录，避免串到真实配置。"""
-    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
-    monkeypatch.setenv("DTC_LOG_DIR", str(tmp_path / "logs"))
-
-
-
-@pytest.fixture(autouse=True)
-def _isolate(tmp_path_factory, monkeypatch):
-    """日志目录必须放在 tmp_path 之外。
-
-    一开始放在 tmp_path/"logs"，结果它自己被 plan_targets 当成子目录统计，
-    把"1 个子目录"变成"2 个"——测试隔离目录污染了被测目录。
-    """
-    logdir = tmp_path_factory.mktemp("dtc-logs")
-    monkeypatch.setenv("DTC_LOG_DIR", str(logdir))
-    yield
-    reset_cli_logging()
 
 
 @pytest.fixture

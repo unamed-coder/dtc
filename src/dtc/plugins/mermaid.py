@@ -17,8 +17,8 @@ before="fenced_code" 先把 mermaid 挑出来，其余语言仍然走原路径�
 
 from __future__ import annotations
 
-import re
-from typing import TYPE_CHECKING, Any, Match
+from re import Match
+from typing import TYPE_CHECKING, Any
 
 from mistune import escape
 
@@ -32,7 +32,7 @@ MERMAID_FENCE: str = (
 )
 
 
-def parse_mermaid(block: "Any", m: Match[str], state: "BlockState") -> int | None:
+def parse_mermaid(block: Any, m: Match[str], state: BlockState) -> int | None:
     fence = m.group("fence")
     closer = fence[0] * len(fence)
     pos = m.end()
@@ -71,7 +71,7 @@ def parse_mermaid(block: "Any", m: Match[str], state: "BlockState") -> int | Non
     return pos
 
 
-def render_mermaid(renderer: "BaseRenderer", text: str, code: str = "") -> str:
+def render_mermaid(renderer: BaseRenderer, text: str, code: str = "") -> str:
     # mermaid.js 读取元素文本；内容里的 HTML 必须转义，否则会被浏览器当成标签。
     # 用 mistune.escape 而非 renderer.escape —— 后者不存在。
     body = code or text
@@ -82,7 +82,7 @@ def render_mermaid(renderer: "BaseRenderer", text: str, code: str = "") -> str:
     )
 
 
-def mermaid(md: "Markdown") -> None:
+def mermaid(md: Markdown) -> None:
     md.block.register("mermaid", MERMAID_FENCE, parse_mermaid, before="fenced_code")
     if md.renderer and md.renderer.NAME == "html":
         md.renderer.register("mermaid", render_mermaid)

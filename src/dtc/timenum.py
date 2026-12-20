@@ -9,8 +9,8 @@ r"""时间号 ``YYMMDDDOW`` 的识别与校验。
 
 from __future__ import annotations
 
-from datetime import datetime
 import re
+from datetime import datetime
 
 #: 周几缩写（首字母大写，其余小写），按 datetime.weekday() 顺序排列
 _DOW_ORDER = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")

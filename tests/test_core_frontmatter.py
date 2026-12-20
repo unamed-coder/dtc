@@ -12,12 +12,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from typer.testing import CliRunner
 
 from dtc.cli import app
 from dtc.core import RenderOptions, convert, strip_frontmatter
-from dtc.logging import reset_cli_logging
 
 runner = CliRunner()
 
@@ -144,14 +142,6 @@ def test_diagnose_parser_still_sees_frontmatter(tmp_path: Path):
 
 
 # ---------------- build 端到端 ----------------
-
-@pytest.fixture(autouse=True)
-def _isolate(tmp_path_factory, monkeypatch):
-    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path_factory.mktemp("ceiling")))
-    monkeypatch.setenv("DTC_LOG_DIR", str(tmp_path_factory.mktemp("logs")))
-    yield
-    reset_cli_logging()
-
 
 def test_build_ignores_frontmatter_in_output(tmp_path: Path):
     (tmp_path / "dtc.toml").write_text('output = "dist"\n', encoding="utf-8")

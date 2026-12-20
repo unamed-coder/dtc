@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -22,16 +21,6 @@ from dtc.cli import app
 runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_DIR = REPO_ROOT / "examples"
-
-
-@pytest.fixture(autouse=True)
-def _confine_config_search(tmp_path: Path, monkeypatch):
-    """把 dtc.toml 的向上查找关进本次用例的临时目录。
-
-    不这么做的话，用例会读到开发者机器上更上层的真实配置（比如仓库根或
-    $HOME 里那份），表现是「本地能过、别人机器上失败」。
-    """
-    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
 
 
 @pytest.fixture(scope="session", autouse=True)

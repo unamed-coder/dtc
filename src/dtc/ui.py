@@ -43,7 +43,8 @@ def emit(text: str | Text = "", *, style: str | None = None,
          stderr: bool = False) -> None:
     """打印一行。``text`` 已是 Text 时原样使用，否则按 ``style`` 着色。"""
     console = _ERR if stderr else _OUT
-    body = text if isinstance(text, Text) else Text(text, style=style)
+    # Text(style=) 收 str | Style，不收 None；不指定样式时直接用默认空样式
+    body = text if isinstance(text, Text) else (Text(text, style=style) if style else Text(text))
     console.print(body, markup=False)
 
 

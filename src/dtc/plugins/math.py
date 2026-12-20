@@ -19,7 +19,8 @@ katex.render() 直接渲染节点，不能交给 auto-render 的文本扫描—�
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Match
+from re import Match
+from typing import TYPE_CHECKING, Any
 
 from mistune import escape
 
@@ -59,12 +60,11 @@ def _is_currency_or_space(body: str) -> bool:
     """
     if not body or not body.strip():
         return True
-    if body[0].isspace() or body[-1].isspace():    # 规则 1、2：$ x $
-        return True
-    return False
+    # 规则 1、2：$ x $ —— 开闭 $ 紧贴空白时退回纯文本
+    return body[0].isspace() or body[-1].isspace()
 
 
-def parse_block_math(block: "Any", m: Match[str], state: "BlockState") -> int | None:
+def parse_block_math(block: Any, m: Match[str], state: BlockState) -> int | None:
     pos = m.end()
     body = m.group("block_math_body").strip()
     if not body:
@@ -73,7 +73,7 @@ def parse_block_math(block: "Any", m: Match[str], state: "BlockState") -> int | 
     return pos
 
 
-def parse_inline_math(inline: "Any", m: Match[str], state: "InlineState") -> int:
+def parse_inline_math(inline: Any, m: Match[str], state: InlineState) -> int:
     """返回 0 表示「这次不算公式」，mistune 会把原文当普通文本留着。"""
     body = m.group("inline_math_body")
     if _is_currency_or_space(body):
@@ -84,15 +84,15 @@ def parse_inline_math(inline: "Any", m: Match[str], state: "InlineState") -> int
     return m.end()
 
 
-def render_block_math(renderer: "BaseRenderer", code: str) -> str:
+def render_block_math(renderer: BaseRenderer, code: str) -> str:
     return f'<div class="math">{escape(code, quote=False)}</div>\n'
 
 
-def render_inline_math(renderer: "BaseRenderer", code: str) -> str:
+def render_inline_math(renderer: BaseRenderer, code: str) -> str:
     return f'<span class="math">{escape(code, quote=False)}</span>'
 
 
-def math(md: "Markdown") -> None:
+def math(md: Markdown) -> None:
     md.block.register("block_math", BLOCK_MATH, parse_block_math, before="fenced_code")
     md.inline.register(
         "inline_math", INLINE_MATH, parse_inline_math, before="codespan", start_chars="$"

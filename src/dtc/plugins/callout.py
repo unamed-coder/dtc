@@ -31,14 +31,15 @@ Obsidian 的主题 CSS 套上来。
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Match
+from re import Match
+from typing import TYPE_CHECKING, Any
 
 from mistune import escape
 
 from .icons import icon, lucide_class
 
 if TYPE_CHECKING:
-    from mistune import BaseRenderer, BlockState, Markdown
+    from mistune import BlockState, HTMLRenderer, Markdown
 
 #: 类型名允许字母数字与横线，Obsidian 里自定义类型也符合这个集合
 _TYPE_RE = r"[A-Za-z][A-Za-z0-9\-]*"
@@ -125,7 +126,7 @@ def _starts_block(raw: str) -> bool:
     return CALLOUT_HEAD_RE.match(raw) is not None
 
 
-def parse_callout(block: "Any", m: Match[str], state: "BlockState") -> int | None:
+def parse_callout(block: Any, m: Match[str], state: BlockState) -> int | None:
     header_end = state.find_line_end_at(m.end() - 1) if m.end() < state.cursor_max else m.end()
     pos = header_end
     # 每个元素是「一行正文文本」或 None（代表一个空行）。用 None 占位而不是直接
@@ -192,12 +193,14 @@ def parse_callout(block: "Any", m: Match[str], state: "BlockState") -> int | Non
     return pos
 
 
-def render_callout(renderer: "BaseRenderer", text: str, type: str,  # noqa: A002
+def render_callout(renderer: HTMLRenderer, text: str, type: str,  # noqa: A002
                    title: str, color: str, icon: str, fold: str) -> str:
     """渲染成 Obsidian 同构的 ``.callout`` 结构，样式交给 assets 里的 CSS。
 
     注意 mistune 的转义 API：文本用模块级 ``mistune.escape``，属性值用
-    ``renderer.escape_attribute``。renderer 上并没有 ``.escape`` 方法。
+    ``renderer.escape_attribute``。``escape_attribute`` 是 HTMLRenderer 的方法，
+    BaseRenderer 上没有，所以这里标注具体类型而不是基类；本函数只在
+    ``md.renderer.NAME == "html"`` 时注册，运行时拿到的确实是 HTMLRenderer。
     """
     qtype = renderer.escape_attribute(type)
     # 颜色与图标以 CSS 变量挂在行内，Obsidian 导出 HTML 也是这个做法：
@@ -247,7 +250,7 @@ def _icon_svg(name: str, extra_cls: str = "") -> str:
     return icon(name, cls=cls, size=16)
 
 
-def callout(md: "Markdown") -> None:
+def callout(md: Markdown) -> None:
     md.block.register("callout", CALLOUT_PATTERN, parse_callout, before="block_quote")
     if md.renderer and md.renderer.NAME == "html":
         md.renderer.register("callout", render_callout)

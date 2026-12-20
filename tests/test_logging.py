@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from dtc import core, logging as mlog
+from dtc import core
+from dtc import logging as mlog
 from dtc.cli import app
 from dtc.logging import get_logger, reset_cli_logging, setup_cli_logging
 
@@ -26,19 +27,6 @@ LINE = re.compile(
     # 控制台格式 "LEVEL   dtc.xxx | 消息"（无时间戳）；文件多一列毫秒时间戳
     r"^(?:(?P<time>\S+ \S+\.\d{3}) )?(?P<level>\w+)\s+(?P<name>dtc(?:\.\w+)?) \| (?P<msg>.*)$"
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_log_dir(tmp_path, monkeypatch):
-    """把日志目录钉到用例私有目录。
-
-    生产默认走 ~/.cache/dtc，测试绝不能碰它：既会污染开发者机器，
-    又会读到别的用例甚至别的运行留下的日志，断言随机飘。必须在
-    setup_cli_logging 之前设好——log_path() 每次调用都现读环境变量。
-    """
-    monkeypatch.setenv(mlog.LOG_DIR_ENV, str(tmp_path / "logs"))
-    yield
-    reset_cli_logging()
 
 
 @pytest.fixture(autouse=True)
@@ -59,25 +47,23 @@ def sample_dir(tmp_path, monkeypatch):
 
     dest = tmp_path / "notes"
     shutil.copytree(REPO / "examples", dest)
-    # 配置查找上限钉在本用例目录，避免向上命中仓库根那份 dtc.toml
-    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
     return str(dest)
 
 
-def _body(tmp_path):
-    return (tmp_path / "logs" / mlog.LOG_FILENAME).read_text(encoding="utf-8")
+def _body(log_dir):
+    return (log_dir / mlog.LOG_FILENAME).read_text(encoding="utf-8")
 
 
 def _lines(text):
     if not text:
         return []
-    return [m for m in (LINE.match(l) for l in text.splitlines() if l.strip()) if m]
+    return [m for m in (LINE.match(line) for line in text.splitlines() if line.strip()) if m]
 
 
-def test_setup_returns_path_under_log_dir(tmp_path):
+def test_setup_returns_path_under_log_dir(dtc_log_dir):
     reset_cli_logging()          # 上个用例的 handler 会让这里走"重复配置"分支
     p = setup_cli_logging()
-    assert p == tmp_path / "logs" / mlog.LOG_FILENAME
+    assert p == dtc_log_dir / mlog.LOG_FILENAME
     assert p.exists()
 
 
@@ -100,7 +86,7 @@ def test_library_logger_has_only_null_handler_by_default():
     log.debug("库侧静默")
 
 
-def test_default_level_warning_on_console(tmp_path, sample_dir):
+def test_default_level_warning_on_console(tmp_path, sample_dir, dtc_log_dir):
     r = runner.invoke(app, ["build", sample_dir])
     assert r.exit_code == 0, r.stderr
     assert "log: " in r.stderr
@@ -109,7 +95,7 @@ def test_default_level_warning_on_console(tmp_path, sample_dir):
     # 只剩末尾那句 log: 路径提示（typer.echo，不是日志记录）。
     assert not _lines(r.stderr), r.stderr
     assert r.stderr.strip().splitlines()[-1].startswith("log: "), r.stderr
-    body = _body(tmp_path)
+    body = _body(dtc_log_dir)
     debug = [m for m in _lines(body) if m["level"] == "DEBUG"]
     assert debug, "文件里恒为 DEBUG，至少应有启动记录"
 
@@ -187,16 +173,16 @@ def test_console_handler_targets_stderr(tmp_path):
     assert "探测" in err.getvalue()
 
 
-def test_log_line_is_structured_text_not_json(tmp_path):
+def test_log_line_is_structured_text_not_json(tmp_path, dtc_log_dir):
     setup_cli_logging(verbose=2)
     get_logger("core").info("转换完成: a -> b")
-    body = _body(tmp_path)
+    body = _body(dtc_log_dir)
     line = body.splitlines()[-1]
     assert LINE.match(line), line
     assert not line.strip().startswith("{")
 
 
-def test_config_error_is_logged_not_only_printed(tmp_path):
+def test_config_error_is_logged_not_only_printed(tmp_path, dtc_log_dir):
     """配置出错时，控制台报错之外还必须落进日志文件。
 
     只 echo 不记录的话，CI 里那份日志就查不到根因——这是本测试守的东西。
@@ -208,20 +194,20 @@ def test_config_error_is_logged_not_only_printed(tmp_path):
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
     r = runner.invoke(app, ["-q", "build", str(tmp_path)])
     assert r.exit_code == 2, r.stderr
-    body = _body(tmp_path)
+    body = _body(dtc_log_dir)
     errs = [m for m in _lines(body) if m["level"] == "ERROR"]
     assert errs, body
     assert any("dtc.toml" in m["msg"] for m in errs), body
 
 
-def test_bad_config_is_logged(tmp_path, monkeypatch):
+def test_bad_config_is_logged(tmp_path, monkeypatch, dtc_log_dir):
     (tmp_path / "dtc.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
     # 必须用绝对路径：CliRunner 的 cwd 是固定值，monkeypatch.chdir 改不到它，
     # 写 "." 会让配置查找从错误的基准开始，用例假绿。
     r = runner.invoke(app, ["-q", "build", str(tmp_path)])
     assert r.exit_code == 2, r.stderr
-    body = _body(tmp_path)
+    body = _body(dtc_log_dir)
     errs = [m for m in _lines(body) if m["level"] == "ERROR"]
     assert any("no-such.css" in m["msg"] for m in errs), body
     # 抛异常的模块（config）与记录错误的模块（cli）不是同一个，
@@ -229,12 +215,12 @@ def test_bad_config_is_logged(tmp_path, monkeypatch):
     assert errs and all(m["name"].startswith("dtc.") for m in errs), body
 
 
-def test_repeat_setup_does_not_duplicate_lines(tmp_path):
+def test_repeat_setup_does_not_duplicate_lines(tmp_path, dtc_log_dir):
     reset_cli_logging()
     setup_cli_logging(verbose=2)
     setup_cli_logging(verbose=2)
     get_logger("core").info("一次")
-    body = _body(tmp_path)
+    body = _body(dtc_log_dir)
     assert len([m for m in _lines(body) if m["msg"] == "一次"]) == 1, body
 
 

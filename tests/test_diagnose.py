@@ -268,11 +268,6 @@ def test_bad_volume_is_not_descended(tmp_path: Path):
 
 # ---------------- CLI ----------------
 
-@pytest.fixture(autouse=True)
-def _confine_config_search(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("DTC_TEST_CEILING", str(tmp_path))
-
-
 def test_cli_healthy(tmp_path: Path):
     _tree(tmp_path, HEALTHY)
     r = runner.invoke(app, ["diagnose", str(tmp_path)])

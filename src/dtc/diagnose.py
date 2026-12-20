@@ -59,18 +59,22 @@ r"""日记仓库结构健康检查（``dtc diagnose``）。
 
 from __future__ import annotations
 
+import re
+import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-import re
-import tomllib
 
 from .batch import MD_SUFFIXES
 from .config import find_config
 from .frontmatter import inspect_diary
 from .logging import get_logger
-# 重导出：测试与调用方习惯从 diagnose 拿这两个函数
-from .timenum import is_time_number, time_number_error
+
+# 重导出：测试与调用方习惯从 diagnose 拿这两个函数。
+# ``as`` 同名写法是给静态检查看的显式 re-export 标记，否则会被当成
+# 未使用导入删掉，而 test_diagnose 正依赖这个名字。
+from .timenum import is_time_number as is_time_number
+from .timenum import time_number_error
 
 log = get_logger("diagnose")
 

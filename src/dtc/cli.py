@@ -19,21 +19,20 @@ from . import ui
 from ._version import __version__
 from .batch import convert_directory
 from .config import ConfigError, find_config, load_config
-from .diagnose import (
-    check_repository,
-    load_diagnose_excludes,
-    render_diagnose_report,
-    report_filename,
-)
 from .core import (
     DEFAULT_DOC_TITLE,
     DEFAULT_PLUGINS,
     EXTENSIONS,
     RenderOptions,
 )
+from .diagnose import (
+    check_repository,
+    load_diagnose_excludes,
+    render_diagnose_report,
+    report_filename,
+)
 from .logging import get_logger, setup_cli_logging
 from .progress import make_progress
-
 
 app = typer.Typer(
     name=ui.BRAND,
@@ -224,7 +223,7 @@ def _check_paths(config, source_dir: Path) -> None:
         raise ConfigError("；".join(problems))
 
 
-def _config_search_ceiling() -> Path:
+def _config_search_ceiling() -> Path | None:
     """配置查找的上限目录，仅由测试环境变量 DTC_TEST_CEILING 指定。
 
     正常使用时恒为 None（一路找到文件系统根）。存在的原因是测试必须能
@@ -497,8 +496,4 @@ def plugins_cmd(
         ui.label(f"  {name}", f"  ({func.__module__})", style="cyan")
     log.debug("plugins 列出完毕: 内置 %d 项，自研 %d 项", len(DEFAULT_PLUGINS), len(EXTENSIONS))
     _note_log_path(ctx)
-
-def main() -> None:
-    """控制台脚本入口（pyproject 的 [project.scripts] 指向这里）。"""
-    app()
 

@@ -36,8 +36,6 @@ def test_missing_config_uses_defaults(tmp_path: Path):
     # with_source 内部 resolve()：Windows 上无盘符的 /tmp/... 会落到当前盘，
     # 断言必须用同一基准，否则只是路径表示差异而非行为差异。
     assert anchored.output == source.resolve() / "dist"
-    # 读过配置文件的不重锚：配置目录才是确定基准
-    p2 = _write(Path.cwd() / "cfg-probe", 'output = "site"\n') if False else None
     assert cfg.highlight == "github-dark"
     assert cfg.styles == ()
     assert cfg.escape_html is False
