@@ -30,3 +30,8 @@ dev = [
 markers = [
     "network: 需要联网访问 CDN 的测试，离线用 -m 'not network' 跳过",
 ]
+# typer 0.29.3 在 import 期对 is_flag/flag_value 发 DeprecationWarning，
+# 属于无法控制的第三方噪音；只忽略这一条，不掩盖自己代码的警告。
+filterwarnings = [
+    "ignore:The 'is_flag' and 'flag_value' parameters are not supported by Typer:DeprecationWarning",
+]

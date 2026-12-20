@@ -330,7 +330,9 @@ def test_full_config_roundtrip_via_cli(tmp_path):
     # 那是另一条独立的护栏，与本用例要验证的 ignore 无关
     out_dir = tmp_path.parent / (tmp_path.name + "-site")
     (tmp_path / "dtc.toml").write_text(
-        f'output = "{out_dir}"\nrecursive = true\n'
+        # as_posix()：Windows 反斜杠在 TOML 基本字符串里是转义符（\U ...），
+        # 正斜杠写法跨平台合法且 Path() 能还原。
+        f'output = "{out_dir.as_posix()}"\nrecursive = true\n'
         'ignore = ["drafts/", "b.draft.md"]\n',
         encoding="utf-8",
     )

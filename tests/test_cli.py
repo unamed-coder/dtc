@@ -255,7 +255,9 @@ def test_recursive_false_skips_subdirectory(project: Path):
 def test_recursive_true_keeps_directory_structure(project: Path):
     # 递归时输出必须与源同级或在外（在源内会被守卫拒绝，见上一条用例）
     out = project.parent / "site-out"
-    _config(project, f'output = "{out}"\nrecursive = true\n')
+    # Windows 路径的反斜杠会被 TOML 当成转义（\U 需要 8 位十六进制），
+    # 写配置前统一转正斜杠；Path() 在任何平台都能解析回来。
+    _config(project, f'output = "{out.as_posix()}"\nrecursive = true\n')
     res = runner.invoke(app, ["build", str(project), "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (out / "a.html").exists()
