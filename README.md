@@ -285,8 +285,13 @@ examples/sample.md  # 演示用样例
 ## 测试
 
 ```bash
-uv run pytest
+uv run pytest                          # 全量
+uv run pytest -m "not network"         # 离线：跳过要访问 CDN 的用例
+uv run ruff check src tests            # 风格与常见错误
+uv run mypy                           # 类型检查（配置见 pyproject.toml）
 ```
+
+`ruff` / `mypy` 与 `types-PyYAML` 都在 dev 依赖组里，`uv sync` 后即可用；规则集刻意只开稳定、无争议的几组，中文注释里的全角标点不会被当成歧义字符误报。测试的临时目录、配置查找上限与日志落点由 `tests/conftest.py` 统一隔离，不污染真实 home 与仓库。
 
 ## 已知边界
 
