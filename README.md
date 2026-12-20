@@ -15,25 +15,27 @@ uv tool install .          # 装成全局命令，任意目录可用 md2html
 uv sync                    # 或者只在项目内用 uv run md2html
 ```
 
-运行期依赖只有 `mistune`、`typer`、`rich` 三个。代码高亮与公式、图表一样交给浏览器端库，不引入 Python 侧高亮依赖。
+运行期依赖四个：`mistune`（Markdown 解析）、`typer`（CLI）、`rich`（进度与日志）、`pyyaml`（`diagnose` 的 Frontmatter 解析）。代码高亮与公式、图表一样交给浏览器端库，不引入 Python 侧高亮依赖。
 
 ## 快速开始
 
 ```bash
 md2html build              # 在当前目录构建
 md2html build notes        # 指定子目录
-md2html diagnose           # 日记仓库结构健康检查（只报告、不改动文件）
+md2html diagnose           # 日记仓库健康检查（只报告，不改动日记）
+md2html diagnose -o reports  # 把体检报告写进 reports/
 md2html plugins            # 查看启用的扩展语法
 ```
 
-命令行**只有两个开关**：
+命令行**没有渲染开关**，只剩这些：
 
 | 选项 | 说明 |
 | --- | --- |
 | `-v, --verbose` | 详细输出，可重复（`-v` = INFO，`-vv` = DEBUG）。与 `-q` 互斥 |
 | `-q, --quiet` | 静默：只留错误。同时自动关掉进度条 |
 | `-V, --version` | 显示版本号后退出 |
-| `--no-progress` | 不显示进度条，只输出结果汇总（适合 CI 日志） |
+| `--no-progress` | `build` 专属：不显示进度条（适合 CI 日志） |
+| `-o, --output` | `diagnose` 专属：报告输出目录 |
 | `input` | 源目录，省略则用当前目录 |
 
 `-v` / `-q` 写在子命令后面同样生效（`md2html build -v`）。
@@ -139,33 +141,35 @@ ignore = [
 
 ## 健康检查：`md2html diagnose`
 
-对日记仓库做**只读**的结构体检，不读配置、不转换、不写入任何文件。发现问题退出码 1（CI 可直接感知），健康则 0。
+对日记仓库做**只读**体检：不转换、不改动日记；除 `-o` 指定的报告外也不写文件。配置文件只读 `diagnose_exclude` 一个键（见下）。发现问题退出码 1（CI 可直接感知），健康则 0。
 
 ```bash
-md2html diagnose            # 检查当前目录
-md2html diagnose notes      # 指定目录
+md2html diagnose              # 检查当前目录
+md2html diagnose notes        # 指定目录
+md2html diagnose -o reports   # 额外写一份人类可读的报告到 reports/
 ```
 
 约定布局（时间号 = `YYMMDDDOW`，如 `261220Sun`，DOW 首字母大写；一录 = 根下两位数字的目录）：
 
 ```
 13/
-  261120Tue/
+  261120Fri/
     A Nice Try - Using Pi Agent.md   # 标准日记：独立标题
-  261120Tue.md                      # 短篇日记：时间号当标题
-  261122Thu.md
+  261120Fri.md                      # 短篇日记：时间号当标题
+  261122Sun.md
 14/
   261219Sat/
     回望那天.md
   261220Sun.md
 ```
 
-四项检查：
+检查项：
 
 1. 根目录下**只有**「录」目录（长度 2 的数字名，含前导零）；
 2. 每录直接包含的文件、以及从属文件夹，都符合时间号命名；
 3. 标准日记不使用时间号命名（形状像 `261220Sun.md` 就会提醒）；
-4. 任何未预期的内容都反馈：多余文件、非 Markdown 文件、嵌套子目录、隐藏条目、符号链接等。
+4. 任何未预期的内容都反馈：多余文件、非 Markdown 文件、嵌套子目录、隐藏条目、符号链接等；
+5. 每篇日记开头的 YAML Frontmatter（见下）。
 
 输出里每条问题都带相对路径，可直接照着修：
 
@@ -180,7 +184,54 @@ diagnose: 发现 1 处问题（2 录、2 个日期目录、4 篇短篇日记、3
 - 时间号**格式、日期合法性与周几都要对**：合法周几缩写且首字母大写、月 01–12、日在当月范围内，并且 `DOW` 必须与该日期在公历里的周几吻合。不吻合会直接写出「2026-11-20 是 Fri，不是 Tue」，不用自己翻日历。`YY` 表示 **2000–2099**（`00`→2000，`99`→2099），不按 strptime 的两段映射落到 1969–1999。
 - Markdown 后缀沿用 `build` 的判定（`.md` / `.markdown`）。
 - 空日期目录不算问题，也不检查「每个日期是否都配了一篇短篇日记」：那是写作习惯，不是结构约束。
-- Frontmatter 检查尚未加入。
+- **不校验 Frontmatter 的 `date` 与文件名 / 所在日期目录是否一致**：那是另一层语义，需求里没要求；时间号自身的格式与周几照常校验。
+
+### Frontmatter 检查
+
+每篇日记（短篇与标准）开头都要有被 `---` 包裹的 YAML Frontmatter。用 PyYAML 解析，字段如下：
+
+| key | 类型 | 说明 |
+| --- | --- | --- |
+| `title` | string | 标准日记必需；**短篇日记不应有** |
+| `type` | string | `origin` / `derivation` |
+| `method` | string | `manual` / `ocr` / `asr` / `ocr-revised` / `asr-revised` |
+| `date` | string | 时间号 `YYMMDDDOW`，按上面的规则校验 |
+| `wip` | bool | 唯一可选字段；存在时必须为 `true` / `yes` |
+
+除 `wip` 外都必需；不在可选值内的值、未知字段、类型不对、短篇带了 `title`、`wip: false`，都会逐条报出来。
+
+```yaml
+---
+title: 回望那天
+type: origin
+method: manual
+date: 261219Sat
+---
+```
+
+`method` 里 `ocr` / `asr` 虽然在枚举内，但**不是预期值**：分别表示「图像文字识别录入、尚未人工检查」与「语音识别录入、尚未人工检查」，是中间态；`ocr-revised` / `asr-revised` 才是校对过的。命中会单独报一条并说明原因，不会误报成「不在可选值内」。
+
+### 输出体检报告 `-o`
+
+`-o` 接一个**目录**，报告按当天日期自动命名为 `diagnose_YYYY-MM-DD.md`，人类可读的 Markdown，按问题类型分组、组内按路径排序，照着从上往下修即可：
+
+```
+# md2html diagnose 体检报告
+
+- 检查目录：`/repo`
+- 生成时间：2026-12-20 15:04:05 +0800
+- 汇总：2 录、2 个日期目录、4 篇短篇日记、3 篇标准日记
+
+共发现 **1 处问题**。
+
+## Frontmatter（1）
+
+- `14/261220Sun.md` —— 开头缺少被 --- 包裹的 Frontmatter
+```
+
+- **没有任何体检问题时，即使指定了 `-o` 也不输出文件**（不会留下空报告）。
+- 目录不存在会自动创建；写失败按用法错误退出 2。
+- 报告落在检查目录内部时，下次 `diagnose` 会把它当「未预期的内容」，命令会打一条 `hint` 提醒：建议 `-o` 指向目录外，或把该文件加进 `diagnose_exclude`。
 
 ### 排除不检查的路径
 
@@ -211,7 +262,9 @@ src/md2html/
 ├── _version.py     # 版本号（独立模块，避免与 cli 循环导入）
 ├── cli.py          # typer 命令定义：build / diagnose / plugins，只负责 IO 与参数
 ├── config.py       # md2html.toml 的查找、解析、校验
-├── diagnose.py     # 日记仓库结构健康检查（纯检查，不写文件）
+├── diagnose.py     # 日记仓库健康检查（纯检查，不写文件）
+├── frontmatter.py  # 日记 Frontmatter 的 YAML 解析与字段校验
+├── timenum.py      # 时间号 YYMMDDDOW 的识别与周几/公历校验
 ├── ignore.py       # md2html.toml 的 ignore 规则匹配
 ├── batch.py        # 目录批量转换：遍历、命名、失败隔离、原子写出
 ├── progress.py     # 进度条（stderr）；非终端自动降级为逐行日志

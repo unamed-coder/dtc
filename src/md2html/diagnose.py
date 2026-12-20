@@ -17,18 +17,21 @@ r"""日记仓库结构健康检查（``md2html diagnose``）。
     <root>/<录>/<时间号>.md              短篇日记（261220Sun.md）
     <root>/<录>/<时间号>/<独立标题>.md    标准日记（261219Sat/回望那天.md）
 
-四项检查
-========
+检查项
+======
 
 1. 仓库根下**只有**录目录（两位数字、含前导零）；
 2. 每录直接包含的文件与从属文件夹都符合时间号命名；
 3. 标准日记不使用时间号命名（用独立标题）；
-4. 任何未预期的内容都报出来，不做静默跳过。
+4. 任何未预期的内容都报出来，不做静默跳过；
+5. 每篇日记开头的 YAML Frontmatter（见 frontmatter.py）：必需字段、
+   类型、可选值、短篇无 title、wip 只许真值、ocr/asr 未人工检查等。
 
 刻意不校验的事
 ==============
 
-- **不做 frontmatter 检查**，本轮需求未包含，后续再补。
+- **不校验 Frontmatter 的 date 与文件名 / 所在日期目录是否一致**：
+  那是另一层语义，需求里没要求；时间号自身的格式与周几校验由 timenum 负责。
 - **不检查"日期目录是否为空"或"短篇日记是否配套"**：空目录没有内容，
   不属于"未预期的内容"；是否每个日期都有一篇短篇日记是写作习惯，不是结构约束。
 
@@ -64,20 +67,16 @@ import tomllib
 
 from .batch import MD_SUFFIXES
 from .config import find_config
+from .frontmatter import inspect_diary
 from .logging import get_logger
+# 重导出：测试与调用方习惯从 diagnose 拿这两个函数
+from .timenum import is_time_number, time_number_error
 
 log = get_logger("diagnose")
 
 #: 录目录名：恰好两位数字。含前导零指 01–09 这类写法，10 以上自然没有零，
 #: 统一用 \d{2} 表达"长度固定为 2 的数字串"。
 _VOLUME_NAME = re.compile(r"^\d{2}$")
-
-#: 周几缩写（首字母大写，其余小写），按 datetime.weekday() 顺序排列
-_DOW_ORDER = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_DOW = frozenset(_DOW_ORDER)
-
-#: 时间号：6 位日期 + 3 字母周几
-_TIME_NUMBER = re.compile(r"^(\d{6})([A-Z][a-z]{2})$")
 
 #: "看起来像时间号"的宽松形状，用于判定标准日记是否误用了时间号命名。
 #: 比合法时间号宽：只要形状像（哪怕周几拼错、大小写不对）就该提醒，
@@ -134,36 +133,6 @@ def _is_excluded(path: Path, excludes: frozenset[Path]) -> bool:
     """path 本身被排除，或位于某个被排除的目录之内。"""
     resolved = path.resolve()
     return any(resolved == ex or ex in resolved.parents for ex in excludes)
-
-
-def time_number_error(text: str) -> str | None:
-    """返回 text 不是合法时间号的原因；合法则返回 None。
-
-    依次校验：格式（6 位数字 + 3 字母周几，首字母大写）、周几缩写、
-    日期本身合法（月 01–12、日在当月范围内），以及**周几与公历是否吻合**。
-
-    ``YY`` 表示 2000–2099（``20`` + YY 构造年份），不用 strptime 的
-    ``%y`` 分段映射——那会把 69–99 落到 1969–1999 去。
-    """
-    m = _TIME_NUMBER.fullmatch(text)
-    if m is None:
-        return "格式应为 YYMMDDDOW（6 位数字 + 3 字母周几，首字母大写）"
-    if m.group(2) not in _DOW:
-        return f"周几缩写 {m.group(2)!r} 不合法（应为 {'/'.join(_DOW_ORDER)}）"
-    digits = m.group(1)
-    try:
-        date = datetime(2000 + int(digits[:2]), int(digits[2:4]), int(digits[4:6]))
-    except ValueError:
-        return f"日期 {digits!r} 不合法（YY 为 00–99 → 2000–2099，月 01–12、日须在当月范围内）"
-    expected = _DOW_ORDER[date.weekday()]
-    if m.group(2) != expected:
-        return f"{date:%Y-%m-%d} 是 {expected}，不是 {m.group(2)}"
-    return None
-
-
-def is_time_number(text: str) -> bool:
-    """text 是否是合法时间号（YYMMDDDOW），含周几与公历吻合校验。"""
-    return time_number_error(text) is None
 
 
 def is_markdown_name(name: str) -> bool:
@@ -238,6 +207,14 @@ def _unexpected(report: DiagnoseReport, rel: Path, what: str) -> None:
     report.add(rel, "unexpected_entry", f"未预期的内容：{what}")
 
 
+def _check_diary_frontmatter(
+    path: Path, rel: Path, report: DiagnoseReport, *, is_short: bool
+) -> None:
+    """把一篇日记的 Frontmatter 问题接进报告。"""
+    for problem in inspect_diary(path, is_short=is_short):
+        report.add(rel, "frontmatter", problem.render())
+
+
 def _check_date_dir(
     date_dir: Path, rel: Path, report: DiagnoseReport
 ) -> None:
@@ -258,6 +235,7 @@ def _check_date_dir(
                 )
             else:
                 report.standard_diaries += 1
+                _check_diary_frontmatter(entry, child, report, is_short=False)
         else:
             _unexpected(report, child, "非常规文件")
 
@@ -294,6 +272,7 @@ def _check_volume(vol_dir: Path, report: DiagnoseReport) -> None:
                 )
             else:
                 report.short_diaries += 1
+                _check_diary_frontmatter(entry, child, report, is_short=True)
         else:
             _unexpected(report, child, "非常规文件")
 
@@ -332,3 +311,58 @@ def check_repository(
         "diagnose 完成: %s，问题 %d 条", report.summary(), len(report.issues)
     )
     return report
+
+
+#: 问题类型 → 报告里的人类可读分组名
+_KIND_LABELS: dict[str, str] = {
+    "bad_volume_name": "录目录命名",
+    "unexpected_root_entry": "根目录多余内容",
+    "bad_short_diary_name": "短篇日记命名",
+    "bad_date_dir_name": "日期目录命名",
+    "standard_uses_time_number": "标准日记命名",
+    "unexpected_entry": "未预期的内容",
+    "unreadable_dir": "目录不可读",
+    "frontmatter": "Frontmatter",
+}
+
+
+def report_filename(now: datetime | None = None) -> str:
+    """体检报告文件名：diagnose_YYYY-MM-DD.md（按本地日期）。"""
+    return f"diagnose_{(now or datetime.now()):%Y-%m-%d}.md"
+
+
+def render_diagnose_report(
+    report: DiagnoseReport, now: datetime | None = None
+) -> str:
+    """把报告渲染成人类可读的 Markdown（不写文件、不改状态）。
+
+    按问题类型分组，同组内按路径排序——照着从上往下修即可。
+    """
+    stamp = now or datetime.now().astimezone()
+    lines = [
+        "# md2html diagnose 体检报告",
+        "",
+        f"- 检查目录：`{report.root.resolve()}`",
+        f"- 生成时间：{stamp:%Y-%m-%d %H:%M:%S %z}",
+        f"- 汇总：{report.summary()}",
+    ]
+    if report.excluded:
+        lines.append(f"- 排除：{len(report.excluded)} 项按 `diagnose_exclude` 未检查")
+    lines += ["", f"共发现 **{len(report.issues)} 处问题**。", ""]
+
+    grouped: dict[str, list[Issue]] = {}
+    for issue in report.issues:
+        grouped.setdefault(issue.kind, []).append(issue)
+    for kind in sorted(grouped, key=lambda k: _KIND_LABELS.get(k, k)):
+        items = sorted(grouped[kind], key=lambda i: i.rel.as_posix())
+        lines += [f"## {_KIND_LABELS.get(kind, kind)}（{len(items)}）", ""]
+        for issue in items:
+            lines.append(f"- `{issue.rel.as_posix()}` —— {issue.message}")
+        lines.append("")
+
+    if report.excluded:
+        lines += ["## 本次未检查（diagnose_exclude）", ""]
+        for rel in sorted(report.excluded, key=lambda p: p.as_posix()):
+            lines.append(f"- `{rel.as_posix()}`")
+        lines.append("")
+    return "\n".join(lines)

@@ -18,7 +18,12 @@ import typer
 from ._version import __version__
 from .batch import convert_directory
 from .config import ConfigError, find_config, load_config
-from .diagnose import check_repository, load_diagnose_excludes
+from .diagnose import (
+    check_repository,
+    load_diagnose_excludes,
+    render_diagnose_report,
+    report_filename,
+)
 from .core import (
     DEFAULT_DOC_TITLE,
     DEFAULT_PLUGINS,
@@ -181,6 +186,18 @@ NoProgressOpt = Annotated[
     typer.Option(
         "--no-progress",
         help="不显示进度条，只输出结果汇总（适合 CI 日志）。--quiet 下自动生效。",
+    ),
+]
+
+DiagnoseOutputOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "-o",
+        "--output",
+        help="把体检报告写进该目录，文件名 diagnose_YYYY-MM-DD.md。"
+        "没有任何问题时即使指定也不输出文件。",
+        file_okay=False,
+        dir_okay=True,
     ),
 ]
 
@@ -375,16 +392,22 @@ def _report(outcome, output_dir: Path, config_path: Path | None) -> None:
 def diagnose_cmd(
     ctx: typer.Context,
     input: InputArg = Path("."),
+    output: DiagnoseOutputOpt = None,
 ) -> None:
-    """对日记仓库做结构健康检查，只报告、不改动任何文件。
+    """对日记仓库做健康检查；除 -o 报告外不改动任何文件。
 
     约定布局：<录>/<时间号>.md 是短篇日记，<录>/<时间号>/<独立标题>.md
     是标准日记。时间号形如 261220Sun（YYMMDDDOW，DOW 首字母大写）。
 
-    检查四项：根目录是否只有两位数字的「录」目录；录下的文件与文件夹
-    是否符合时间号命名；标准日记是否误用了时间号命名；以及任何未预期的
-    内容（多余文件、子目录、隐藏条目、符号链接）。根下的 md2html.toml 与
-    以 . 开头的版本控制设施不算日记内容，不参与检查。
+    检查五项：根目录是否只有两位数字的「录」目录；录下的文件与文件夹
+    是否符合时间号命名；标准日记是否误用了时间号命名；任何未预期的
+    内容（多余文件、子目录、隐藏条目、符号链接）；以及每篇日记开头的
+    YAML Frontmatter（必需字段、类型、可选值、短篇无 title、wip 只许真值、
+    ocr/asr 尚未人工检查等）。根下的 md2html.toml 与以 . 开头的版本控制
+    设施不算日记内容，不参与检查。
+
+    -o 指定一个**目录**，报告按当天日期命名为 diagnose_YYYY-MM-DD.md；
+    结构健康时即使给了 -o 也不写文件。
 
     md2html.toml 里可写 diagnose_exclude 指定不检查的路径（目录整棵跳过、
     单文件跳过），与 build 的 ignore 互不影响；只读这一个键，配置其它地方
@@ -421,9 +444,41 @@ def diagnose_cmd(
         typer.echo(f"  {issue.rel.as_posix()} —— {issue.message}", err=True)
     if report.excluded:
         typer.echo(f"excluded: {len(report.excluded)} 项按 diagnose_exclude 未检查", err=True)
+    # 只有真有体检问题才落盘；健康时 -o 被忽略（不产生空报告文件）
+    if output is not None:
+        _write_diagnose_report(report, Path(output))
     log.warning("diagnose 结束：%d 处问题", len(report.issues))
     _note_log_path(ctx)
     raise typer.Exit(code=1)
+
+
+def _write_diagnose_report(report, out_dir: Path) -> None:
+    """把人类可读的 Markdown 报告写进 out_dir；失败按用法错误退出 2。"""
+    from datetime import datetime
+
+    now = datetime.now().astimezone()
+    path = out_dir / report_filename(now)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_diagnose_report(report, now), encoding="utf-8")
+    except OSError as exc:
+        log.error("体检报告写入失败: %s", exc)
+        typer.echo(f"error: 无法写出体检报告 {path} —— {exc}", err=True)
+        raise typer.Exit(code=2) from None
+    typer.echo(f"report: {path}")
+    log.info("体检报告已写出: %s（%d 处问题）", path, len(report.issues))
+    # 报告落在检查目录内部时，下次体检会把它当成「未预期的内容」。
+    # 不擅自改文件名或位置（那是用户指定的），只提醒一句。
+    try:
+        path.resolve().relative_to(report.root.resolve())
+    except ValueError:
+        pass
+    else:
+        typer.echo(
+            "hint: 报告写在检查目录内，下次 diagnose 会把它当未预期内容；"
+            "建议 -o 指向目录外，或把该文件加进 diagnose_exclude",
+            err=True,
+        )
 
 
 @app.command("plugins")

@@ -12,15 +12,33 @@ import pytest
 from typer.testing import CliRunner
 
 from md2html.cli import app
-from md2html.diagnose import check_repository, is_time_number
+from md2html.diagnose import check_repository, is_markdown_name, is_time_number
 
 runner = CliRunner()
+
+#: 造树时给每篇日记附一份**合法**的 Frontmatter，这样结构检查的用例
+#: 不会被 Frontmatter 问题污染。date 取路径里第一个合法时间号段，找不到
+#: 就用一个固定的合法值（刻意不从坏掉的文件名 stem 取，避免连带报错）。
+_DEFAULT_FM_DATE = "261220Sun"
+
+
+def _frontmatter(rel: str) -> str:
+    parts = Path(rel).parts
+    date = next((p for p in parts if is_time_number(p)), _DEFAULT_FM_DATE)
+    # 标准日记 = <录>/<时间号>/<独立标题>.md
+    standard = len(parts) == 3 and is_time_number(parts[1])
+    title = f"title: {Path(rel).stem}\n" if standard else ""
+    return (
+        "---\n" + title + "type: origin\nmethod: manual\n"
+        f"date: {date}\n---\n# noop\n"
+    )
 
 
 def _tree(root: Path, spec: str) -> None:
     """按缩进无关的路径清单造树，末尾带 / 的是目录。
 
     spec 每行一个相对路径，如 "13/261219Sat/回望那天.md"。
+    Markdown 文件会自带合法 Frontmatter。
     """
     for line in spec.strip().splitlines():
         rel = line.strip()
@@ -31,7 +49,8 @@ def _tree(root: Path, spec: str) -> None:
             p.mkdir(parents=True, exist_ok=True)
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("# noop\n", encoding="utf-8")
+            body = _frontmatter(rel) if is_markdown_name(rel) else "# noop\n"
+            p.write_text(body, encoding="utf-8")
 
 
 # 时间号的周几都按公历核对过：2026-11-20 是 Fri、11-22 是 Sun
@@ -444,3 +463,132 @@ def test_exclude_key_matches_config_whitelist():
     from md2html import config, diagnose
 
     assert diagnose._EXCLUDE_KEY in config.OTHER_FIELDS
+
+
+# ---------------- Frontmatter 接线 ----------------
+
+def _overwrite_fm(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+
+
+def test_frontmatter_problem_is_reported_with_path(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    report = check_repository(tmp_path)
+    hits = [i for i in report.issues if i.kind == "frontmatter"]
+    assert len(hits) == 1
+    assert hits[0].rel == Path("14/261220Sun.md")
+    assert "缺少被 --- 包裹的 Frontmatter" in hits[0].message
+
+
+def test_short_diary_with_title_is_reported(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(
+        tmp_path / "14" / "261220Sun.md",
+        "---\ntitle: 多余\ntype: origin\nmethod: manual\ndate: 261220Sun\n---\n",
+    )
+    report = check_repository(tmp_path)
+    hits = [i for i in report.issues if i.kind == "frontmatter"]
+    assert len(hits) == 1
+    assert "[title]" in hits[0].message
+
+
+def test_standard_diary_missing_title_is_reported(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(
+        tmp_path / "14" / "261219Sat" / "回望那天.md",
+        "---\ntype: origin\nmethod: manual\ndate: 261219Sat\n---\n",
+    )
+    report = check_repository(tmp_path)
+    assert any(i.kind == "frontmatter" and "[title]" in i.message
+               for i in report.issues)
+
+
+def test_unreviewed_method_is_reported(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(
+        tmp_path / "14" / "261219Sat" / "回望那天.md",
+        "---\ntitle: 回望那天\ntype: origin\nmethod: ocr\ndate: 261219Sat\n---\n",
+    )
+    report = check_repository(tmp_path)
+    assert any(i.kind == "frontmatter" and "尚未人工检查" in i.message
+               for i in report.issues)
+
+
+def test_excluded_diary_frontmatter_not_checked(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    (tmp_path / "md2html.toml").write_text(
+        'diagnose_exclude = ["14/261220Sun.md"]\n', encoding="utf-8"
+    )
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    excludes, _ = _excludes(tmp_path)
+    report = check_repository(tmp_path, excludes=excludes)
+    assert report.ok is True
+    assert report.excluded == [Path("14/261220Sun.md")]
+
+
+# ---------------- -o 报告 ----------------
+
+def test_cli_o_writes_named_report(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    out = tmp_path / "reports"
+    r = runner.invoke(app, ["diagnose", str(tmp_path), "-o", str(out)])
+    assert r.exit_code == 1, r.output
+    files = list(out.glob("diagnose_*.md"))
+    assert len(files) == 1
+    assert files[0].name == f"diagnose_{__import__('datetime').date.today():%Y-%m-%d}.md"
+    body = files[0].read_text(encoding="utf-8")
+    assert "# md2html diagnose 体检报告" in body
+    assert "14/261220Sun.md" in body
+    assert "Frontmatter" in body
+    assert "共发现 **1 处问题**" in body
+    assert f"report: {files[0]}" in r.output
+
+
+def test_cli_o_does_not_write_when_healthy(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    out = tmp_path / "reports"
+    r = runner.invoke(app, ["diagnose", str(tmp_path), "-o", str(out)])
+    assert r.exit_code == 0, r.output
+    assert not out.exists()
+    assert "report:" not in r.output
+
+
+def test_cli_o_creates_missing_dir(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    out = tmp_path / "deep" / "nested" / "reports"
+    r = runner.invoke(app, ["diagnose", str(tmp_path), "-o", str(out)])
+    assert r.exit_code == 1
+    assert len(list(out.glob("diagnose_*.md"))) == 1
+
+
+def test_cli_o_warns_when_report_is_inside_repository(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    r = runner.invoke(app, ["diagnose", str(tmp_path), "-o", str(tmp_path)])
+    assert r.exit_code == 1
+    assert "hint: 报告写在检查目录内" in r.output
+
+
+def test_report_lists_exclusions(tmp_path: Path):
+    _tree(tmp_path, HEALTHY)
+    (tmp_path / "README.md").write_text("# x\n", encoding="utf-8")
+    (tmp_path / "md2html.toml").write_text(
+        'diagnose_exclude = ["README.md"]\n', encoding="utf-8"
+    )
+    # 造一个问题，好让报告真的落盘
+    _overwrite_fm(tmp_path / "14" / "261220Sun.md", "# 没有 frontmatter\n")
+    out = tmp_path.parent / (tmp_path.name + "-reports")
+    r = runner.invoke(app, ["diagnose", str(tmp_path), "-o", str(out)])
+    assert r.exit_code == 1
+    body = next(out.glob("diagnose_*.md")).read_text(encoding="utf-8")
+    assert "本次未检查（diagnose_exclude）" in body
+    assert "README.md" in body
+
+
+def test_diagnose_help_mentions_output():
+    r = runner.invoke(app, ["diagnose", "--help"])
+    assert r.exit_code == 0
+    assert "-o" in r.output and "diagnose_YYYY-MM-DD.md" in r.output
