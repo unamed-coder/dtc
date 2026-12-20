@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable
 
 import mistune
@@ -118,22 +119,38 @@ def strip_frontmatter(text: str) -> str:
     return text
 
 
-def create_converter(options: RenderOptions):
-    """构造一个可复用的 mistune Markdown 实例。
+@lru_cache(maxsize=8)
+def _build_converter(escape: bool, hard_wrap: bool, plugin_specs: tuple):
+    """真正构造 mistune 实例，只随解析参数变化。
 
-    插件集合是固定的（见模块 docstring），只随 escape / hard_wrap 变化。
+    插件注册是一次性的构造期动作（见各 plugins 下的 ``register`` 调用），
+    构造完成后实例不再持有与单次输入相关的状态，可以安全复用；实测同一
+    实例连续渲染同一段文本结果完全一致。
+
+    缓存键不含 ``RenderOptions`` 整体：title、styles、sheets、highlight 都在
+    ``wrap_document`` 阶段消费，与解析器无关，拿整个 options 当键会为每个
+    不同标题白建一个实例。插件集合恒为固定几项，故实际组合数有限。
     """
-    plugin_specs: list = list(options.plugins)
-    plugin_specs.extend(EXTENSIONS[name] for name in options.extensions)
+    return mistune.create_markdown(
+        escape=escape,
+        hard_wrap=hard_wrap,
+        plugins=list(plugin_specs),
+    )
+
+
+def create_converter(options: RenderOptions):
+    """取一个可复用的 mistune Markdown 实例。
+
+    插件集合是固定的（见模块 docstring），只随 escape / hard_wrap 变化，
+    因此同参数的实例只构造一次。批量转换时 ``convert()`` 会对每个文件调用
+    这里，缓存让插件注册与大正则拼装只发生在第一批。
+    """
     log.debug(
         "构造转换器: plugins=%s extensions=%s escape=%s hard_wrap=%s",
         options.plugins, options.extensions, options.escape, options.hard_wrap,
     )
-    return mistune.create_markdown(
-        escape=options.escape,
-        hard_wrap=options.hard_wrap,
-        plugins=plugin_specs,
-    )
+    specs = tuple(options.plugins) + tuple(EXTENSIONS[name] for name in options.extensions)
+    return _build_converter(options.escape, options.hard_wrap, specs)
 
 
 def convert(src: str, options: RenderOptions | None = None) -> str:
