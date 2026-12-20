@@ -79,7 +79,7 @@ def label(label_text: str, rest: str = "", *, style: str | None = None,
 
 
 def brand(*, version: str | None = None, stderr: bool = False) -> None:
-    """品牌行：``dtc 0.1.0 · diary toolchain``。版本缺省时不带版本号。"""
+    """品牌行：``dtc 1.0.0 · diary toolchain``。版本缺省时不带版本号。"""
     parts: list = [(BRAND, BRAND_STYLE)]
     if version:
         parts.extend([(" ", "default"), (version, "bold white")])
