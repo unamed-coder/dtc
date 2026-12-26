@@ -1,4 +1,4 @@
-"""目录批量转换：把一个目录下的 .md 转成同名 .html，产物落在另一个目录。
+"""批量转换：把一个目录下的 .md、或指定的若干 .md，转成同名 .html。
 
 渲染本身完全复用 core.convert，本模块只负责遍历、命名、写出与失败隔离。
 
@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -254,13 +255,27 @@ def convert_directory(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     log.debug("输出目录就绪: %s（recursive=%s）", output_dir, recursive)
+    _convert_pairs(pairs, lambda _src: options, progress, outcome)
+    return outcome
 
+
+def _convert_pairs(
+    pairs: Sequence[tuple[Path, Path]],
+    options_factory: Callable[[Path], core.RenderOptions],
+    progress,
+    outcome: BatchOutcome,
+) -> None:
+    """逐文件渲染并原子写出，失败只记进 outcome、不中断同批。
+
+    目录模式与指定文件模式共用这一段：前者所有文件用同一份 options，
+    后者按文件名给每篇生成独立 <title>。差异只在 options_factory。
+    """
     task = progress.add_task("转换", total=len(pairs)) if progress is not None else None
     for src, dst in pairs:
         if progress is not None and task is not None:
             progress.update(task, description=f"转换 {src.name}")
         try:
-            html = core.convert(src.read_text(encoding="utf-8"), options)
+            html = core.convert(src.read_text(encoding="utf-8"), options_factory(src))
         except (OSError, UnicodeDecodeError) as exc:
             # 读取类失败：文件被挪走、权限不足、不是 UTF-8。归类为"这个文件
             # 没做成"，不中断整批。
@@ -286,4 +301,53 @@ def convert_directory(
         if progress is not None and task is not None:
             progress.advance(task)
 
+
+def _check_stem_collisions(files: Sequence[Path]) -> None:
+    """预检目标文件名冲突，有冲突就整体拒绝、一个文件都不转。
+
+    指定文件模式是平铺输出，只用 stem.html 命名。a/x.md 与 b/x.md（或
+    x.md 与 x.markdown）会落到同一个目标上，后写的静默覆盖先写的；
+    对发布工具来说这是丢内容，必须在开写之前拦下并把冲突组列清楚。
+    """
+    groups: dict[str, list[Path]] = {}
+    for path in files:
+        groups.setdefault(path.stem, []).append(path)
+    clashes = {stem: paths for stem, paths in groups.items() if len(paths) > 1}
+    if not clashes:
+        return
+    details = "；".join(
+        f"{stem}{HTML_SUFFIX} ← " + "、".join(str(p) for p in paths)
+        for stem, paths in sorted(clashes.items())
+    )
+    raise ValueError(
+        f"输入文件重名，目标 .html 会互相覆盖：{details}。"
+        "本次不转换任何文件；请改名或分两次调用。"
+    )
+
+
+def convert_files(
+    files: Sequence[Path],
+    output_dir: Path,
+    options_factory: Callable[[Path], core.RenderOptions],
+    *,
+    progress=None,
+) -> BatchOutcome:
+    """把指定的若干 Markdown 文档转成 HTML，平铺写进 output_dir。
+
+    与 :func:`convert_directory` 的区别：不做目录遍历、不看 ignore、
+    不保留相对目录结构；每个文件按自身 stem 命名，<title> 由
+    ``options_factory`` 按文件生成（单篇独立成页）。
+
+    文件名冲突是整批前置校验（见 :func:`_check_stem_collisions`）：抛
+    ValueError 时磁盘上没有任何改动，由 CLI 转成退出码 2。其余失败仍按
+    单文件隔离，记进 BatchOutcome.failed。
+    """
+    _check_stem_collisions(files)
+    pairs = [(src, output_dir / (src.stem + HTML_SUFFIX)) for src in files]
+    outcome = BatchOutcome()
+    if not pairs:
+        return outcome
+    output_dir.mkdir(parents=True, exist_ok=True)
+    log.debug("临时转换输出目录就绪: %s（%d 个文件）", output_dir, len(pairs))
+    _convert_pairs(pairs, options_factory, progress, outcome)
     return outcome

@@ -20,11 +20,11 @@ uv sync                    # 或者只在项目内用 uv run dtc
 ## 快速开始
 
 ```bash
-dtc build              # 在当前目录构建
-dtc build notes        # 指定子目录
-dtc diagnose           # 日记仓库健康检查（只报告，不改动日记）
-dtc diagnose -o reports  # 把体检报告写进 reports/
-dtc plugins            # 查看启用的扩展语法
+dtc build                    # 批量构建当前目录
+dtc build a.md b.md          # 临时转换两篇，产物落到 output/single/
+dtc diagnose                 # 日记仓库健康检查（只报告，不改动日记）
+dtc diagnose -o reports      # 把体检报告写进 reports/
+dtc plugins                  # 查看启用的扩展语法
 ```
 
 命令行**没有渲染开关**，只剩这些：
@@ -36,7 +36,8 @@ dtc plugins            # 查看启用的扩展语法
 | `-V, --version` | 显示版本号后退出 |
 | `--no-progress` | `build` 专属：不显示进度条（适合 CI 日志） |
 | `-o, --output` | `diagnose` 专属：报告输出目录 |
-| `input` | 源目录，省略则用当前目录 |
+| `build` 的 `input` | 一个或多个 Markdown 文档；省略则批量构建当前目录 |
+| `diagnose` 的 `input` | 源目录，省略则用当前目录 |
 
 `-v` / `-q` 写在子命令后面同样生效（`dtc build -v`）。
 
@@ -44,7 +45,7 @@ dtc plugins            # 查看启用的扩展语法
 
 ## 配置：dtc.toml
 
-在仓库根放一份。配置文件从源目录起**逐级向上查找**，所以在子目录里敲也会拿到仓库级配置。
+在仓库根放一份。配置文件从当前工作目录起**逐级向上查找**，所以在子目录里敲也会拿到仓库级配置；`build` 指定文件做临时转换时，基准也是当前工作目录，与那些文件放在哪无关。
 
 ```toml
 output = "site"                 # 省略 = dist
@@ -108,13 +109,28 @@ ignore = [
 
 ## 行为约定
 
-- **只接受目录**，不从标准输入读，也没有单文件模式。要转一篇笔记，把它所在目录作为输入即可（同目录其他 Markdown 会一并转）。
-- **产物恒为完整 HTML5 页面**，没有片段模式。页面 `<title>` 取源目录名。
+- **两条路径，都不从标准输入读**：省略 `input` 时批量构建当前目录；显式给出一个或多个 Markdown 文档时做临时转换（见下节）。给目录当 `input` 是用法错误。
+- **产物恒为完整 HTML5 页面**，没有片段模式。批量模式下 `<title>` 取源目录名；临时模式下每篇取自己的文件名（不含后缀），标签页能分辨得开。
 - **开头的 YAML Frontmatter 在渲染时被整块忽略**，只发布它之后的正文。字段是否合法由 `dtc diagnose` 校验（见 [Frontmatter 检查](#frontmatter-检查)），两者互不影响：元数据不进产物，正文里的 `---` 水平线照常渲染。缺少结束 `---` 的畸形块不算 Frontmatter，会原样渲染，由 diagnose 报错。
-- 非递归时（默认）只处理顶层 `*.md` / `*.markdown`，子目录与其他文件跳过并在末尾汇总数量。
+- 批量模式非递归时（默认）只处理顶层 `*.md` / `*.markdown`，子目录与其他文件跳过并在末尾汇总数量。
 - 单个文件失败不影响同批，失败文件不留 `.html`。
 - **退出码**：全部成功 `0`，有文件转换失败 `1`，参数或配置错误 `2`。CI 靠这个感知失败。
-- `recursive = true` 时输出目录**不能在源目录之内**，否则递归会把刚产出的 HTML 再扫进来。此时会直接报错并给出改法（默认 `dist` 就满足，与源同级）。
+- `recursive = true` 时输出目录**不能在源目录之内**，否则递归会把刚产出的 HTML 再扫进来。此时会直接报错并给出改法（默认 `dist` 就满足，与源同级）。仅批量模式受此约束。
+
+## 临时转换：`build <文件...>`
+
+只想看某几篇转成什么样，不想动整个站点时，把它们直接点名给 `build`：
+
+```bash
+dtc build a.md notes/b.md      # 产物：dist/single/a.html、dist/single/b.html
+dtc build --no-progress *.md   # 也接受 .markdown
+```
+
+- **落点固定在配置 `output` 下的 `single/` 子目录**。配了 `output = "site"` 就是 `site/single/`，不会写进 `output` 顶层，也不碰已有批量产物。
+- **配置基准是当前工作目录**，从它逐级向上找 `dtc.toml`；与输入文件放在哪个目录无关。高亮主题、`styles`、`escape_html`、`hard_wrap` 等渲染开关照常生效，Frontmatter 照常被剥掉。
+- **不套用 `ignore`，也不做目录遍历、不保留相对目录结构**：显式点名的文件就是这次要转的全部内容，`ignore` 只管批量发布什么。
+- **目标名按各文件的 stem 平铺**（`x.md` → `single/x.html`）。因此 `a/x.md` 与 `b/x.md`、`x.md` 与 `x.markdown` 会撞名：**开写前先预估，一旦有冲突就整批拒绝**、退出码 2，磁盘上不留任何改动，报错里列出冲突组。
+- 给目录、给非 Markdown 文件、给不存在的路径都按用法错误退出 2；坏 UTF-8 之类的读取失败则按「这个文件没做成」计入失败、退出 1，同批其他文件照常产出。
 
 ## 样式边界
 
@@ -270,7 +286,7 @@ src/dtc/
 ├── frontmatter.py  # 日记 Frontmatter 的 YAML 解析与字段校验
 ├── timenum.py      # 时间号 YYMMDDDOW 的识别与周几/公历校验
 ├── ignore.py       # dtc.toml 的 ignore 规则匹配
-├── batch.py        # 目录批量转换：遍历、命名、失败隔离、原子写出
+├── batch.py        # 批量转换：目录遍历 / 指定文件命名、失败隔离、原子写出
 ├── progress.py     # 进度条（stderr）；非终端自动降级为逐行日志
 ├── logging.py      # 告警与日志分级、落盘
 ├── assets.py       # CDN 地址、高亮主题白名单、<head> 资源拼装、引导脚本

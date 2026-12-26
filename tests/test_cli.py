@@ -23,6 +23,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_DIR = REPO_ROOT / "examples"
 
 
+@pytest.fixture(autouse=True)
+def _build_tests_cwd(tmp_path: Path, monkeypatch):
+    """build 省略 input 时以 cwd 为源目录；把用例钉在自己的 tmp_path。
+
+    input 已改成「一个或多个 Markdown 文档」，目录参数会被 typer 拒绝，
+    所以批量模式的用例统一用 chdir + 省略 input 来覆盖原有行为。
+    """
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _warm_up_rich():
     """先付掉 rich 的首次导入成本，再跑用例。"""
@@ -97,17 +107,19 @@ def test_build_defaults_to_current_directory(project: Path, monkeypatch):
     assert (project / "dist" / "a.html").exists()
 
 
-def test_build_accepts_explicit_directory(project: Path):
+def test_build_rejects_explicit_directory(project: Path):
+    """input 不再是源目录：给目录要被 typer 判成用法错误，而不是退化成批量。"""
     _config(project)
     res = runner.invoke(app, ["build", str(project), "--no-progress"])
-    assert res.exit_code == 0, res.output
-    assert (project / "dist" / "a.html").exists()
+    assert res.exit_code == 2
+    assert "directory" in res.output.lower()
+    assert not (project / "dist").exists()
 
 
 def test_output_goes_to_configured_dir_not_source(project: Path):
     """产物落 dist/，源码目录里不出现 .html。"""
     _config(project, 'output = "site"\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "site" / "a.html").exists()
     assert not (project / "a.html").exists()
@@ -117,7 +129,7 @@ def test_output_goes_to_configured_dir_not_source(project: Path):
 def test_recursive_with_output_inside_source_is_rejected(project: Path):
     """递归 + 输出在源目录内 = 自我放大，必须拒绝。"""
     _config(project, 'output = "inside"\nrecursive = true\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 2
     assert "不能位于源目录之内" in res.output
     assert "Traceback" not in res.output
@@ -127,7 +139,7 @@ def test_recursive_with_output_inside_source_is_rejected(project: Path):
 def test_non_recursive_output_inside_source_is_allowed(project: Path):
     """非递归时输出在源内是安全的：顶层 .md 集合在开写前已确定。"""
     _config(project, 'output = "inside"\nrecursive = false\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "inside" / "a.html").exists()
 
@@ -135,7 +147,7 @@ def test_non_recursive_output_inside_source_is_allowed(project: Path):
 def test_output_equal_to_source_is_allowed(project: Path):
     """output 等于源目录（原地发布）合法，且非递归下不会自我放大。"""
     _config(project, 'output = "."\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "a.html").exists()
 
@@ -143,7 +155,7 @@ def test_output_equal_to_source_is_allowed(project: Path):
 def test_produces_full_documents(project: Path):
     """片段模式已砍掉：产物恒为完整 HTML5 页面。"""
     _config(project)
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "a.html").read_text(encoding="utf-8")
     assert text.startswith("<!DOCTYPE html>")
@@ -153,7 +165,7 @@ def test_produces_full_documents(project: Path):
 def test_title_is_source_dir_name(project: Path):
     """标题取源目录名，而不是所有页面共用一个 "Converted Document"。"""
     _config(project)
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     import html as _html
 
@@ -162,28 +174,28 @@ def test_title_is_source_dir_name(project: Path):
     assert f"<title>{_html.escape(project.name)}</title>" in text
 
 
-def test_missing_input_directory_exits_two(tmp_path: Path):
-    res = runner.invoke(app, ["build", str(tmp_path / "nope")])
+def test_missing_input_file_exits_two(tmp_path: Path):
+    res = runner.invoke(app, ["build", str(tmp_path / "nope.md")])
     assert res.exit_code == 2
     assert "Traceback" not in res.output
 
 
-def test_single_file_input_is_rejected(tmp_path: Path):
-    """输入只能是目录：单文件模式已随 STDIN 一起砍掉。"""
+def test_single_file_input_goes_to_single(tmp_path: Path):
+    """显式给一篇 .md 走临时模式，落到 dist/single/ 而不是 dist/ 顶层。"""
     f = tmp_path / "a.md"
     f.write_text("# A\n", encoding="utf-8")
     _config(tmp_path)
     res = runner.invoke(app, ["build", str(f)])
-    assert res.exit_code == 2, res.output
-    # click 的目录类型校验先拦下（Usage 报错），且不得留下产物
-    assert "Usage" in res.output
-    assert not (tmp_path / "dist").exists()
+    assert res.exit_code == 0, res.output
+    assert (tmp_path / "dist" / "single" / "a.html").exists()
+    assert not (tmp_path / "dist" / "a.html").exists()
+    assert "<title>a</title>" in (tmp_path / "dist" / "single" / "a.html").read_text(encoding="utf-8")
 
 
 def test_empty_directory_exits_zero_without_output_dir(tmp_path: Path):
     """空目录正常走一遍但不产出，也不该凭空建出一个空 dist/。"""
     _config(tmp_path)
-    res = runner.invoke(app, ["build", str(tmp_path), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert "nothing to convert" in res.output
     assert not (tmp_path / "dist").exists()
@@ -192,7 +204,7 @@ def test_empty_directory_exits_zero_without_output_dir(tmp_path: Path):
 def test_bad_config_exits_two_and_names_the_field(project: Path):
     """配置写错必须报错退出，不能按默认值安静跑完。"""
     _config(project, 'outpuut = "site"\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 2
     assert "outpuut" in res.output
     assert "output" in res.output      # 附带「你是不是想写 output」
@@ -201,7 +213,7 @@ def test_bad_config_exits_two_and_names_the_field(project: Path):
 
 def test_bad_config_toml_syntax_exits_two(project: Path):
     _config(project, "output = = 'x'\n")
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 2
     assert "TOML" in res.output
 
@@ -209,16 +221,17 @@ def test_bad_config_toml_syntax_exits_two(project: Path):
 def test_no_config_uses_defaults(project: Path):
     """没有配置文件时用默认配置，产物仍落 dist/。"""
     assert not (project / "dtc.toml").exists()
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "dist" / "a.html").exists()
 
 
-def test_config_is_read_from_nearest_ancestor(project: Path):
-    """配置文件从源目录向上找；汇总里报出实际用了哪一份，免得猜。"""
+def test_config_is_read_from_nearest_ancestor(project: Path, monkeypatch):
+    """配置文件从当前目录向上找；汇总里报出实际用了哪一份，免得猜。"""
     _config(project, 'output = "site"\n')
     sub = project / "notes"
-    res = runner.invoke(app, ["build", str(sub), "--no-progress"])
+    monkeypatch.chdir(sub)
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (project / "site" / "b.html").exists()
 
@@ -234,7 +247,7 @@ def test_config_is_found_by_walking_upwards(project: Path, monkeypatch):
 
 def test_recursive_false_skips_subdirectory(project: Path):
     _config(project, "recursive = false\n")
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert "1 个子目录" in res.output
     assert (project / "dist" / "a.html").exists()
@@ -247,7 +260,7 @@ def test_recursive_true_keeps_directory_structure(project: Path):
     # Windows 路径的反斜杠会被 TOML 当成转义（\U 需要 8 位十六进制），
     # 写配置前统一转正斜杠；Path() 在任何平台都能解析回来。
     _config(project, f'output = "{out.as_posix()}"\nrecursive = true\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert (out / "a.html").exists()
     assert (out / "notes" / "b.html").exists()
@@ -261,7 +274,7 @@ def test_styles_from_config_are_inlined(project: Path):
     css.parent.mkdir()
     css.write_text("body{color:red}", encoding="utf-8")
     _config(project, 'styles = ["assets/extra.css"]\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "a.html").read_text(encoding="utf-8")
     assert "color:red" in text
@@ -270,7 +283,7 @@ def test_styles_from_config_are_inlined(project: Path):
 def test_missing_style_file_is_reported(project: Path):
     """样式文件不存在要报错退出——产物没样式却看起来正常，比失败更难查。"""
     _config(project, 'styles = ["nope.css"]\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 2, res.output
     assert "nope.css" in res.output
     assert not (project / "dist").exists()   # 配置有问题就不该产出半截站点
@@ -279,7 +292,7 @@ def test_missing_style_file_is_reported(project: Path):
 def test_escape_html_from_config(project: Path):
     (project / "raw.md").write_text("<b>x</b>\n", encoding="utf-8")
     _config(project, "escape_html = true\n")
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "raw.html").read_text(encoding="utf-8")
     assert "&lt;b&gt;" in text
@@ -288,7 +301,7 @@ def test_escape_html_from_config(project: Path):
 def test_hard_wrap_from_config(project: Path):
     (project / "wrap.md").write_text("a\nb\n", encoding="utf-8")
     _config(project, "hard_wrap = true\n")
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "wrap.html").read_text(encoding="utf-8")
     assert "<br" in text
@@ -298,7 +311,7 @@ def test_highlight_none_from_config(project: Path):
     """highlight = "none" 时不加载 highlight.js，也不注入 hljs 主题表。"""
     (project / "code.md").write_text("```python\n1\n```\n", encoding="utf-8")
     _config(project, 'highlight = "none"\n')
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "code.html").read_text(encoding="utf-8")
     assert "highlight.min.js" not in text
@@ -311,7 +324,7 @@ def test_highlight_on_by_default(project: Path):
     """默认开启高亮：产物里要有 hljs 引导脚本与主题表。"""
     (project / "code.md").write_text("```python\n1\n```\n", encoding="utf-8")
     _config(project)
-    res = runner.invoke(app, ["build", str(project), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "code.html").read_text(encoding="utf-8")
     assert "highlightElement" in text

@@ -1,7 +1,8 @@
-"""目录批量转换测试（走 convert 命令，按输入是目录自动分流）。
+"""批量转换测试。
 
 覆盖：命名一一对应、非递归、失败隔离、退出码、进度实现选择、原子写出。
-沿用 test_logging.py 的隔离约定：日志关进临时目录，结束后复位 handler。
+CLI 侧的批量用例统一 chdir 到用例的 tmp_path 后省略 input；隔离约定
+（日志目录、配置查找上限、handler 复位）由 tests/conftest.py 统一提供。
 """
 
 from __future__ import annotations
@@ -29,6 +30,12 @@ from dtc.progress import (
 )
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _build_tests_cwd(tmp_path, monkeypatch):
+    """build 省略 input 时以 cwd 为源目录；把用例钉在自己的 tmp_path。"""
+    monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture
@@ -351,7 +358,7 @@ def _cfg(tmp_path: Path, body: str = 'output = "out"\nrecursive = false\n') -> N
 
 def test_cli_success_exit_zero(tree, tmp_path):
     _cfg(tree)
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1          # bad.md 预期失败
     assert "written: 2 个文件" in res.output
     assert (tmp_path / "out" / "a.html").exists()
@@ -360,7 +367,7 @@ def test_cli_success_exit_zero(tree, tmp_path):
 def test_cli_failure_exit_one(tree, tmp_path):
     """有文件失败必须退出 1——CI 靠这个感知批次失败，不能静默退 0。"""
     _cfg(tree)
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1
     assert "failed: bad.md" in res.output
     assert "成功 2，失败 1" in res.output
@@ -368,14 +375,14 @@ def test_cli_failure_exit_one(tree, tmp_path):
 
 def test_cli_reports_skips(tree, tmp_path):
     _cfg(tree)
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert "1 个子目录（recursive=false" in res.output
     assert "非 .md" in res.output and "notes.txt" not in res.output
 
 
 def test_cli_empty_dir_exit_zero_and_no_output_dir(tmp_path):
     _cfg(tmp_path)
-    res = runner.invoke(app, ["build", str(tmp_path), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     assert "nothing to convert" in res.output
     assert not (tmp_path / "dist").exists()
@@ -383,13 +390,13 @@ def test_cli_empty_dir_exit_zero_and_no_output_dir(tmp_path):
 
 def test_cli_missing_input_exits_two(tmp_path):
     _cfg(tmp_path)
-    res = runner.invoke(app, ["build", str(tmp_path / "nope")])
+    res = runner.invoke(app, ["build", str(tmp_path / "nope.md")])
     assert res.exit_code == 2
 
 
 def test_cli_creates_output_dir_recursively(tree, tmp_path):
     _cfg(tree, 'output = "deep/nested/out"\nrecursive = false\n')
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1          # 有坏文件；目录应已建好并产出好文件
     assert (tmp_path / "deep" / "nested" / "out" / "a.html").exists()
 
@@ -397,7 +404,7 @@ def test_cli_creates_output_dir_recursively(tree, tmp_path):
 def test_cli_full_flag_propagates(tree, tmp_path, monkeypatch):
     """产物恒为完整文档，且与库调用结果一致。"""
     _cfg(tree, 'recursive = false\n')   # output 默认 dist，与源目录同级
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1          # bad.md 预期失败；好文件仍须按完整文档渲染
     text = (tmp_path / "dist" / "a.html").read_text(encoding="utf-8")
     assert "<!DOCTYPE html>" in text
@@ -414,48 +421,54 @@ def test_cli_help_has_no_separate_dir_command():
     assert "convert" not in res.output
 
 
-def test_cli_dispatches_file_vs_dir_by_input(tmp_path):
-    """输入只能是目录：文件输入被拒绝，目录输入正常批量。"""
+def test_cli_dispatches_file_vs_dir_by_input(tmp_path, monkeypatch):
+    """给文件走 single/，给目录被拒，省略 input 才批量。"""
     src = tmp_path / "docs"
     src.mkdir()
     (src / "a.md").write_text("# A\n", encoding="utf-8")
     _cfg(tmp_path)
 
     as_file = runner.invoke(app, ["build", str(src / "a.md")])
-    assert as_file.exit_code == 2
+    assert as_file.exit_code == 0, as_file.output
+    assert (tmp_path / "out" / "single" / "a.html").exists()
+    assert not (tmp_path / "out" / "a.html").exists()
 
     as_dir = runner.invoke(app, ["build", str(src), "--no-progress"])
-    assert as_dir.exit_code == 0, as_dir.output
-    assert "written: 1 个文件" in as_dir.output
-    assert (tmp_path / "out" / "a.html").exists()
+    assert as_dir.exit_code == 2
+
+    monkeypatch.chdir(src)
+    as_batch = runner.invoke(app, ["build", "--no-progress"])
+    assert as_batch.exit_code == 0, as_batch.output
+    assert "written: 1 个文件" in as_batch.output
 
 
-def test_cli_dir_mode_output_defaults_to_dist(tree, tmp_path, monkeypatch):
-    """省略配置时默认输出 dist（与源同级，即使从别处调用）。"""
-    monkeypatch.chdir(Path("/"))
-    res = runner.invoke(app, ["build", str(tree), "--no-progress"])
+def test_cli_dir_mode_output_defaults_to_dist(tree, tmp_path):
+    """省略配置时默认输出 dist，落在当前目录旁。"""
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1
     assert (tmp_path / "dist" / "a.html").exists()
 
 
-def test_cli_dir_mode_progress_is_off_by_flag(tmp_path):
+def test_cli_dir_mode_progress_is_off_by_flag(tmp_path, monkeypatch):
     src = tmp_path / "docs"
     src.mkdir()
     (src / "a.md").write_text("# A\n", encoding="utf-8")
     _cfg(tmp_path)
-    res = runner.invoke(app, ["build", str(src), "--no-progress"])
+    monkeypatch.chdir(src)
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert "\r" not in res.output
     assert "全部 1 个文件转换成功" in res.output
 
 
-def test_convert_single_non_utf8_exits_two_cleanly(tmp_path):
-    """回归：单文件模式已移除，文件输入一律退出 2，不抛 traceback。"""
+def test_convert_single_non_utf8_exits_one_cleanly(tmp_path):
+    """临时模式下坏 UTF-8 是「这个文件没做成」，退出 1 且不抛 traceback。"""
     bad = tmp_path / "bad.md"
     bad.write_bytes(b"\xff\xfe")
     _cfg(tmp_path)
     res = runner.invoke(app, ["build", str(bad)])
-    assert res.exit_code == 2
+    assert res.exit_code == 1
     assert "Traceback" not in res.output
+    assert not (tmp_path / "out" / "single" / "bad.html").exists()
 
 
 def test_outcome_helpers():

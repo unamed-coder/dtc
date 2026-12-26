@@ -143,10 +143,11 @@ def test_diagnose_parser_still_sees_frontmatter(tmp_path: Path):
 
 # ---------------- build 端到端 ----------------
 
-def test_build_ignores_frontmatter_in_output(tmp_path: Path):
+def test_build_ignores_frontmatter_in_output(tmp_path: Path, monkeypatch):
     (tmp_path / "dtc.toml").write_text('output = "dist"\n', encoding="utf-8")
     (tmp_path / "a.md").write_text(FM + "# 正文\n", encoding="utf-8")
-    res = runner.invoke(app, ["build", str(tmp_path), "--no-progress"])
+    monkeypatch.chdir(tmp_path)
+    res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (tmp_path / "dist" / "a.html").read_text(encoding="utf-8")
     assert "<h1>正文</h1>" in text

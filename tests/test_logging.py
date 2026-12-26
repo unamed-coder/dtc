@@ -47,6 +47,8 @@ def sample_dir(tmp_path, monkeypatch):
 
     dest = tmp_path / "notes"
     shutil.copytree(REPO / "examples", dest)
+    # build 省略 input 时以 cwd 为源目录；统一切到副本，避免碰仓库原件
+    monkeypatch.chdir(dest)
     return str(dest)
 
 
@@ -87,7 +89,7 @@ def test_library_logger_has_only_null_handler_by_default():
 
 
 def test_default_level_warning_on_console(tmp_path, sample_dir, dtc_log_dir):
-    r = runner.invoke(app, ["build", sample_dir])
+    r = runner.invoke(app, ["build"])
     assert r.exit_code == 0, r.stderr
     assert "log: " in r.stderr
     assert not [m for m in _lines(r.stderr) if m["level"] == "DEBUG"]
@@ -101,7 +103,7 @@ def test_default_level_warning_on_console(tmp_path, sample_dir, dtc_log_dir):
 
 
 def test_verbose_info(tmp_path, sample_dir):
-    r = runner.invoke(app, ["-v", "build", sample_dir])
+    r = runner.invoke(app, ["-v", "build"])
     assert r.exit_code == 0, r.stderr
     levels = {m["level"] for m in _lines(r.stderr)}
     assert "INFO" in levels
@@ -110,22 +112,23 @@ def test_verbose_info(tmp_path, sample_dir):
 
 
 def test_verbose_verbose_debug_from_core(tmp_path, sample_dir):
-    r = runner.invoke(app, ["-vv", "build", sample_dir])
+    r = runner.invoke(app, ["-vv", "build"])
     assert r.exit_code == 0, r.stderr
     names = {m["name"] for m in _lines(r.stderr)}
     assert any(n.endswith(".core") for n in names), f"核心模块的 DEBUG 必须出现: {names}"
     assert any("构造转换器" in m["msg"] for m in _lines(r.stderr))
 
 
-def test_quiet_equals_error_level(tmp_path):
+def test_quiet_equals_error_level(tmp_path, monkeypatch):
     """-q 下错误仍要可见，但那句 "log:" 路径提示该闭嘴。
 
-    用坏配置触发错误：目录不存在会被 typer 的 exists=True 拦下、
+    用坏配置触发错误：文件不存在会被 typer 的 exists=True 拦下、
     空目录只是 WARNING 且退出 0，两者都不产出 ERROR 记录。
     """
     (tmp_path / "dtc.toml").write_text('output = [1, 2]\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
-    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
+    monkeypatch.chdir(tmp_path)
+    r = runner.invoke(app, ["-q", "build"])
     assert r.exit_code == 2, r.stderr
     errs = [m for m in _lines(r.stderr) if m["level"] == "ERROR"]
     assert errs and all(m["name"].endswith(".cli") for m in errs), r.stderr
@@ -134,7 +137,7 @@ def test_quiet_equals_error_level(tmp_path):
 
 def test_quiet_and_verbose_are_mutually_exclusive(tmp_path, sample_dir):
     for args in (["-q", "-v"], ["-vv", "-q"]):
-        r = runner.invoke(app, args + ["build", sample_dir])
+        r = runner.invoke(app, args + ["build"])
         assert r.exit_code != 0
         assert "不能同时使用" in r.output + r.stderr
 
@@ -151,9 +154,9 @@ def test_logs_go_to_stderr_not_stdout(tmp_path, sample_dir):
     import sys
     env = dict(os.environ, **{mlog.LOG_DIR_ENV: str(tmp_path / "sub")})
     out = subprocess.run(
-        [sys.executable, "-m", "dtc", "-vv", "build", sample_dir],
+        [sys.executable, "-m", "dtc", "-vv", "build"],
         capture_output=True, text=True,
-        cwd=str(REPO), env=env,
+        cwd=sample_dir, env=env,
     )
     assert out.returncode == 0, out.stderr
     assert "written:" in out.stdout, out.stdout[:200]
@@ -182,7 +185,7 @@ def test_log_line_is_structured_text_not_json(tmp_path, dtc_log_dir):
     assert not line.strip().startswith("{")
 
 
-def test_config_error_is_logged_not_only_printed(tmp_path, dtc_log_dir):
+def test_config_error_is_logged_not_only_printed(tmp_path, monkeypatch, dtc_log_dir):
     """配置出错时，控制台报错之外还必须落进日志文件。
 
     只 echo 不记录的话，CI 里那份日志就查不到根因——这是本测试守的东西。
@@ -192,7 +195,8 @@ def test_config_error_is_logged_not_only_printed(tmp_path, dtc_log_dir):
     #  所以不能用它来造配置错误。）
     (tmp_path / "dtc.toml").write_text('output = "site\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
-    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
+    monkeypatch.chdir(tmp_path)
+    r = runner.invoke(app, ["-q", "build"])
     assert r.exit_code == 2, r.stderr
     body = _body(dtc_log_dir)
     errs = [m for m in _lines(body) if m["level"] == "ERROR"]
@@ -203,9 +207,9 @@ def test_config_error_is_logged_not_only_printed(tmp_path, dtc_log_dir):
 def test_bad_config_is_logged(tmp_path, monkeypatch, dtc_log_dir):
     (tmp_path / "dtc.toml").write_text('styles = ["no-such.css"]\n', encoding="utf-8")
     (tmp_path / "a.md").write_text("# x\n", encoding="utf-8")
-    # 必须用绝对路径：CliRunner 的 cwd 是固定值，monkeypatch.chdir 改不到它，
-    # 写 "." 会让配置查找从错误的基准开始，用例假绿。
-    r = runner.invoke(app, ["-q", "build", str(tmp_path)])
+    # 配置从 cwd 向上找，坏配置写在 tmp_path，所以要把 cwd 切回去。
+    monkeypatch.chdir(tmp_path)
+    r = runner.invoke(app, ["-q", "build"])
     assert r.exit_code == 2, r.stderr
     body = _body(dtc_log_dir)
     errs = [m for m in _lines(body) if m["level"] == "ERROR"]
@@ -253,7 +257,7 @@ def test_build_does_not_write_into_repository(tmp_path, sample_dir):
     if leaked_path.exists():
         shutil.rmtree(leaked_path)
 
-    r = runner.invoke(app, ["-vv", "build", sample_dir])
+    r = runner.invoke(app, ["-vv", "build"])
     assert r.exit_code == 0, r.stderr
 
     assert not leaked_path.exists(), (
