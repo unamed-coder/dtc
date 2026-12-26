@@ -403,7 +403,7 @@ def test_cli_creates_output_dir_recursively(tree, tmp_path):
 
 def test_cli_full_flag_propagates(tree, tmp_path):
     """产物恒为完整文档；站点模式下仍是 core.convert 的那份页面外壳。"""
-    _cfg(tree, 'recursive = false\n')   # output 默认 dist，与源目录同级
+    _cfg(tree, 'recursive = false\n')   # output 默认 dist，在源目录下
     res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1          # bad.md 预期失败；好文件仍须按完整文档渲染
     text = (tmp_path / "dist" / "a.html").read_text(encoding="utf-8")

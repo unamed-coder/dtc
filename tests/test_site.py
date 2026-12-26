@@ -26,7 +26,7 @@ def _cwd(tmp_path: Path, monkeypatch):
 
 
 def _outside(tmp_path: Path) -> Path:
-    """递归模式下 output 必须落在源目录之外，用同级的独立目录。"""
+    """用同级的独立目录，让产物树与源树分开，便于逐项核对。"""
     return tmp_path.parent / (tmp_path.name + "-site")
 
 
@@ -144,6 +144,29 @@ def test_user_styles_are_copied_and_urls_stay_external(site_project: Path):
     assert '<link rel="stylesheet" href="_dtc/user-0.css">' in text
     assert '<link rel="stylesheet" href="https://example.com/x.css">' in text
     assert "color:red" in (_outside(site_project) / "_dtc" / "user-0.css").read_text(encoding="utf-8")
+
+
+def test_site_root_inside_source_is_stable(tmp_path: Path):
+    """服务器根目录放在仓库内：预置陈旧产物 + 连跑两次，不自我放大。"""
+    _config(tmp_path, 'output = "site"\nrecursive = true\n')
+    root = tmp_path / "site"
+    root.mkdir()
+    (root / "stale.md").write_text("# STALE\n", encoding="utf-8")
+    (root / "stale.html").write_text("stale", encoding="utf-8")
+    _md(tmp_path / "a.md", "# A\n")
+    _md(tmp_path / "notes" / "b.md", "# B\n")
+
+    for _ in range(2):
+        res = _build()
+        assert res.exit_code == 0, res.output
+        assert "written: 2 个文件" in res.output
+        assert (root / "a.html").exists() and (root / "notes" / "b.html").exists()
+        assert (root / "index.html").exists()
+        assert (root / "_dtc" / "dtc.css").exists()
+        assert "STALE" not in (root / "index.html").read_text(encoding="utf-8")
+    assert not (root / "stale.html.html").exists()
+    # 页面里的资源引用应指向站点根下的 _dtc/，而不是被误判成源内某处
+    assert 'href="_dtc/dtc.css"' in (root / "a.html").read_text(encoding="utf-8")
 
 
 def test_empty_build_does_not_create_server_root(tmp_path: Path):

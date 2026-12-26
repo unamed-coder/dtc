@@ -100,9 +100,10 @@ def plan_targets(
     ``recursive=True`` 时递归收集并保留相对目录结构；此时不会有子目录因
     「非递归」被跳过，skipped_dirs 恒为 0，被剪掉的目录计入 ignored_dirs。
 
-    ``output_is_inside`` 为 True 时不做输出目录自排除：调用方（convert_directory）
-    只在确认「递归 + 输出在源内」已经报错退出后才会这么传。默认 False 时，
-    输出目录位于源目录之内会被当作忽略目录剪掉，避免把刚产出的 HTML 再扫进来。
+    ``output_is_inside`` 为 True 时跳过输出目录自排除。默认 False：只要输出
+    目录落在源树里，就把它整棵剪掉（按 resolve 后比对，符号链接绕行也识破），
+    避免把上一次的产物或刚写出的 HTML 再扫进来。这是「递归 + output 在源内」
+    仍然安全的唯一依据——源文件集合在任何写入之前就已固定。
 
     忽略目录会**整棵剪掉、不再往下遍历**，而被剪掉目录
     里的 .md 不计入 ignored 计数——它们从未被考察过，报数会让人以为逐个判断过。
@@ -175,30 +176,6 @@ def plan_targets(
     pairs.sort(key=lambda pair: pair[0])
     return _Plan(pairs, skipped_dirs, ignored_dirs, skipped_files, ignored)
 
-def _is_inside(child: Path, parent: Path) -> bool:
-    """child 是否位于 parent 之内（相等也算在内）。"""
-    try:
-        child.relative_to(parent)
-    except ValueError:
-        return False
-    return True
-
-
-def check_output_location(input_dir: Path, output_dir: Path, recursive: bool) -> None:
-    """递归 + 输出落在源内时直接拒绝，避免产物被反复扫回输入。
-
-    CLI 要在往 output 里写静态资源**之前**调它，否则守卫触发时已经留下
-    一个半截的资源目录。convert_directory 内部也会再调一次，保证库调用
-    路径同样受保护。
-    """
-    if recursive and _is_inside(output_dir, input_dir):
-        raise ValueError(
-            f"recursive=true 时输出目录不能位于源目录之内：{output_dir} 在 {input_dir} 里。"
-            "递归会把产物一并扫进来。请把 output 指向源目录之外"
-            "（默认 dist 与源同级即满足），或改用 recursive=false 原地发布。"
-        )
-
-
 def _atomic_write_text(target: Path, text: str) -> None:
     """先写同目录 .part 临时文件再改名到位，避免留下半截产物。
 
@@ -231,9 +208,13 @@ def convert_directory(
     progress 传入一个有 .advance(task) / .update(task, **kw) 的进度对象时，
     会逐文件推进；为 None 则完全不产生进度输出（供测试与库调用）。
 
-    单个文件失败只记录并继续，不抛出；目录本身不可用（不存在/不是目录/
-    无法遍历）、或递归模式下输出目录落在源目录之内才抛 ValueError，
-    由 CLI 转成退出码 2。
+    单个文件失败只记录并继续，不抛出；只有目录本身不可用（不存在/不是
+    目录/无法遍历）才抛 ValueError，由 CLI 转成退出码 2。
+
+    输出目录落在源目录之内是**允许**的：源文件清单由 plan_targets 在写
+    任何产物之前一次性算好，并且它会把输出目录自身整棵排除（按 resolve
+    后的路径比对，符号链接绕行也识破）。所以递归模式下也不会把刚产出的
+    HTML 反复扫回来。
 
     ``options_factory`` 给定时按源文件生成各自的 options（站点模式需要按
     页面计算资源相对路径与 wiki 链接解析器）；不给则所有文件共用 ``options``。
@@ -245,19 +226,11 @@ def convert_directory(
         raise ValueError(f"输入目录不存在: {input_dir}")
     if not input_dir.is_dir():
         raise ValueError(f"输入不是目录: {input_dir}")
-    # 只挡真正会出事的组合：递归 + 输出落在源目录之内（含源目录本身）。
-    # 此时 rglob 会把刚写出的 .html 之外的东西反复扫到——.html 虽不匹配的
-    # MD_SUFFIXES，但每一次新增子目录都会被再次遍历，产物与源码也无法区分。
-    # 非递归模式下输出在源内是安全的（顶层 .md 集合在开写前就已确定），
-    # 且「原地发布」正是常见用法，不该一并禁掉。
-    # 用 unresolved 比较：output 若经符号链接指回源目录内部，照样要挡住
-    check_output_location(input_dir, output_dir, recursive)
-
     outcome = BatchOutcome()
     if plan is None:
         plan = plan_targets(input_dir, output_dir, recursive=recursive, ignore=ignore,
-            # 走到这里说明上面的检查已放行：递归 + 输出在源内只会是「非递归」组合，
-            # 此时输出目录里的 .md 本就不该被扫（顶层 iterdir 会看到），仍需自排除
+            # 让 plan_targets 把输出目录自身剪掉：源文件集合在开写前就固定，
+            # 即使 output 在源内、即使本目录已有上一次的产物，也不会回扫。
             output_is_inside=False,
         )
     pairs = plan.pairs

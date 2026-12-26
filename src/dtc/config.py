@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -43,8 +44,9 @@ FIELDS: dict[str, type] = {
     "ignore": list,
 }
 
-#: 各字段默认值。output 默认 dist 而不是「写回源目录」：本工具定位是
-#: 发布，源码目录里混进产出的 HTML 既难清理又容易被误提交。
+#: 各字段默认值。output 默认 dist——源目录下的一个独立子目录，作为静态
+#: 站点的服务器根目录，而不是把 HTML 平铺写回源码里。产物与笔记分开，
+#: 既好清理也不会被误提交。
 DEFAULTS: dict[str, Any] = {
     "output": "dist",
     "highlight": "github-dark",
@@ -185,8 +187,13 @@ def load_config(path: Path | None) -> Config:
     styles = _normalize_styles(values["styles"], root, path)
     ignore = _normalize_ignore(values["ignore"], path)
 
+    # normpath 折掉 ".."：output = "../site" 若原样留着，下游做前缀比较时
+    # 会把 E:\diary\..\diary-site 误判成在 E:\diary 里面，日志也难读。
+    # 用 normpath 而不是 resolve()，避免跟随符号链接改变用户指定的位置。
+    out_raw = root / (values["output"] or DEFAULTS["output"])
+    output = Path(os.path.normpath(out_raw))
     return Config(
-        output=root / values["output"] if values["output"] else root / DEFAULTS["output"],
+        output=output,
         highlight=highlight,
         styles=styles,
         escape_html=values["escape_html"],

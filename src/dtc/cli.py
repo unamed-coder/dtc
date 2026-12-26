@@ -22,7 +22,6 @@ import typer
 from . import site, ui
 from ._version import __version__
 from .batch import (
-    check_output_location,
     convert_directory,
     convert_files,
     is_markdown,
@@ -368,14 +367,6 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
         "build 开始: source=%s config=%s output=%s recursive=%s",
         source_dir, config_path, config.output, config.recursive,
     )
-
-    # 位置守卫必须早于 install_assets：否则拒绝时已往 output 里写了半截资源
-    try:
-        check_output_location(source_dir, config.output, config.recursive)
-    except ValueError as exc:
-        log.error("目录参数无效: %s", exc)
-        ui.failure(f"error: {exc}", stderr=True)
-        raise typer.Exit(code=2) from None
 
     # 先在「资源目录还不存在」时算一次计划：它既是 wiki 链接的解析依据，
     # 也让后面的转换不必再遍历一次目录。

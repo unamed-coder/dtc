@@ -326,8 +326,9 @@ def test_full_config_roundtrip_via_cli(tmp_path):
     from dtc.core import RenderOptions
 
     _seed(tmp_path)
-    # output 必须在源目录之外：递归模式下输出落在源内会被 batch 层拒绝，
-    # 那是另一条独立的护栏，与本用例要验证的 ignore 无关
+    # 用源外的独立目录，让产物树与源树完全分开，便于逐项核对 produced；
+    # 输出落在源内现在也是允许的（plan_targets 会自排除），与本用例的
+    # ignore 验证无关
     out_dir = tmp_path.parent / (tmp_path.name + "-site")
     (tmp_path / "dtc.toml").write_text(
         # as_posix()：Windows 反斜杠在 TOML 基本字符串里是转义符（\U ...），

@@ -126,14 +126,40 @@ def test_output_goes_to_configured_dir_not_source(project: Path):
     assert not list(project.glob("notes/*.html"))
 
 
-def test_recursive_with_output_inside_source_is_rejected(project: Path):
-    """递归 + 输出在源目录内 = 自我放大，必须拒绝。"""
+def test_recursive_with_output_inside_source_is_allowed(project: Path):
+    """递归 + 输出在源内：源文件集合开写前已固定，产物目录不会被回扫。
+
+    回归重点：预置一份陈旧产物（含 .md）后连跑两次，页面数必须稳定，
+    且陈旧 .md 永远不被当成输入。output 作为服务器根目录放在仓库里，
+    本来就是最自然的用法。
+    """
+    inside = project / "inside"
+    inside.mkdir()
+    (inside / "stale.md").write_text("# STALE\n", encoding="utf-8")
+    (inside / "stale.html").write_text("stale", encoding="utf-8")
     _config(project, 'output = "inside"\nrecursive = true\n')
-    res = runner.invoke(app, ["build", "--no-progress"])
-    assert res.exit_code == 2
-    assert "不能位于源目录之内" in res.output
-    assert "Traceback" not in res.output
-    assert not (project / "inside").exists()
+
+    for _ in range(2):
+        res = runner.invoke(app, ["build", "--no-progress"])
+        assert res.exit_code == 0, res.output
+        assert "written: 2 个文件" in res.output
+        assert (inside / "a.html").exists()
+        assert (inside / "notes" / "b.html").exists()
+        assert (inside / "index.html").exists()
+        assert (inside / "_dtc" / "dtc.css").exists()
+        assert "STALE" not in (inside / "index.html").read_text(encoding="utf-8")
+    assert not (inside / "stale.html.html").exists()
+    assert (inside / "stale.html").read_text(encoding="utf-8") == "stale"
+
+
+def test_output_with_dotdot_is_normalized(project: Path):
+    """output = "../site" 折掉 .. 后落在源外，日志里也不该出现未规范化的路径。"""
+    _config(project, 'output = "../site"\nrecursive = true\n')
+    res = runner.invoke(app, ["-v", "build", "--no-progress"])
+    assert res.exit_code == 0, res.output
+    assert "不能位于源目录之内" not in res.output
+    assert (project.parent / "site" / "a.html").exists()
+    assert ".." not in res.output
 
 
 def test_non_recursive_output_inside_source_is_allowed(project: Path):
@@ -255,7 +281,7 @@ def test_recursive_false_skips_subdirectory(project: Path):
 
 
 def test_recursive_true_keeps_directory_structure(project: Path):
-    # 递归时输出必须与源同级或在外（在源内会被守卫拒绝，见上一条用例）
+    # 源外的绝对路径也是合法用法（源内同样允许，另有用例覆盖）
     out = project.parent / "site-out"
     # Windows 路径的反斜杠会被 TOML 当成转义（\U 需要 8 位十六进制），
     # 写配置前统一转正斜杠；Path() 在任何平台都能解析回来。
