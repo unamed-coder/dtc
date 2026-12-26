@@ -268,8 +268,8 @@ def test_recursive_true_keeps_directory_structure(project: Path):
     assert "子目录（recursive=false" not in res.output
 
 
-def test_styles_from_config_are_inlined(project: Path):
-    """styles 相对路径按配置目录解析，内容内联进产物。"""
+def test_styles_from_config_are_copied_to_site_assets(project: Path):
+    """站点模式：styles 相对配置目录解析，拷进 _dtc/ 后由页面引用。"""
     css = project / "assets" / "extra.css"
     css.parent.mkdir()
     css.write_text("body{color:red}", encoding="utf-8")
@@ -277,7 +277,9 @@ def test_styles_from_config_are_inlined(project: Path):
     res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "a.html").read_text(encoding="utf-8")
-    assert "color:red" in text
+    assert '<link rel="stylesheet" href="_dtc/user-0.css">' in text
+    assert "<style>" not in text
+    assert "color:red" in (project / "dist" / "_dtc" / "user-0.css").read_text(encoding="utf-8")
 
 
 def test_missing_style_file_is_reported(project: Path):
@@ -321,12 +323,14 @@ def test_highlight_none_from_config(project: Path):
 
 
 def test_highlight_on_by_default(project: Path):
-    """默认开启高亮：产物里要有 hljs 引导脚本与主题表。"""
+    """默认开启高亮：页面引用本地 hljs 与主题，引导脚本落在 bootstrap.js。"""
     (project / "code.md").write_text("```python\n1\n```\n", encoding="utf-8")
     _config(project)
     res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 0, res.output
     text = (project / "dist" / "code.html").read_text(encoding="utf-8")
-    assert "highlightElement" in text
-    assert "highlight.min.js" in text
-    assert "cdn-assets@" in text and "/styles/" in text
+    assert '<script src="_dtc/highlight.min.js" defer></script>' in text
+    assert '<link rel="stylesheet" href="_dtc/themes/github-dark.min.css">' in text
+    boot = (project / "dist" / "_dtc" / "bootstrap.js").read_text(encoding="utf-8")
+    assert "highlightElement" in boot
+    assert "unpkg.com" not in text

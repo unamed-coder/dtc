@@ -184,6 +184,21 @@ def _is_inside(child: Path, parent: Path) -> bool:
     return True
 
 
+def check_output_location(input_dir: Path, output_dir: Path, recursive: bool) -> None:
+    """递归 + 输出落在源内时直接拒绝，避免产物被反复扫回输入。
+
+    CLI 要在往 output 里写静态资源**之前**调它，否则守卫触发时已经留下
+    一个半截的资源目录。convert_directory 内部也会再调一次，保证库调用
+    路径同样受保护。
+    """
+    if recursive and _is_inside(output_dir, input_dir):
+        raise ValueError(
+            f"recursive=true 时输出目录不能位于源目录之内：{output_dir} 在 {input_dir} 里。"
+            "递归会把产物一并扫进来。请把 output 指向源目录之外"
+            "（默认 dist 与源同级即满足），或改用 recursive=false 原地发布。"
+        )
+
+
 def _atomic_write_text(target: Path, text: str) -> None:
     """先写同目录 .part 临时文件再改名到位，避免留下半截产物。
 
@@ -207,6 +222,8 @@ def convert_directory(
     recursive: bool = False,
     ignore: tuple[Pattern, ...] = (),
     progress=None,
+    options_factory: Callable[[Path], core.RenderOptions] | None = None,
+    plan: _Plan | None = None,
 ) -> BatchOutcome:
     """把 input_dir 下的 .md 全部转成同名 .html 写进 output_dir。
 
@@ -217,6 +234,12 @@ def convert_directory(
     单个文件失败只记录并继续，不抛出；目录本身不可用（不存在/不是目录/
     无法遍历）、或递归模式下输出目录落在源目录之内才抛 ValueError，
     由 CLI 转成退出码 2。
+
+    ``options_factory`` 给定时按源文件生成各自的 options（站点模式需要按
+    页面计算资源相对路径与 wiki 链接解析器）；不给则所有文件共用 ``options``。
+    ``plan`` 给定时复用调用方已经算好的遍历结果——站点模式要在开写前先算
+    一次计划来搭 wiki 解析器，且此时 output/_dtc/ 尚未创建，计数才不会被
+    自己新建的资源目录污染。
     """
     if not input_dir.exists():
         raise ValueError(f"输入目录不存在: {input_dir}")
@@ -228,19 +251,15 @@ def convert_directory(
     # 非递归模式下输出在源内是安全的（顶层 .md 集合在开写前就已确定），
     # 且「原地发布」正是常见用法，不该一并禁掉。
     # 用 unresolved 比较：output 若经符号链接指回源目录内部，照样要挡住
-    if recursive and _is_inside(output_dir, input_dir):
-        raise ValueError(
-            f"recursive=true 时输出目录不能位于源目录之内：{output_dir} 在 {input_dir} 里。"
-            "递归会把产物一并扫进来。请把 output 指向源目录之外"
-            "（默认 dist 与源同级即满足），或改用 recursive=false 原地发布。"
-        )
+    check_output_location(input_dir, output_dir, recursive)
 
     outcome = BatchOutcome()
-    plan = plan_targets(input_dir, output_dir, recursive=recursive, ignore=ignore,
-        # 走到这里说明上面的检查已放行：递归 + 输出在源内只会是「非递归」组合，
-        # 此时输出目录里的 .md 本就不该被扫（顶层 iterdir 会看到），仍需自排除
-        output_is_inside=False,
-    )
+    if plan is None:
+        plan = plan_targets(input_dir, output_dir, recursive=recursive, ignore=ignore,
+            # 走到这里说明上面的检查已放行：递归 + 输出在源内只会是「非递归」组合，
+            # 此时输出目录里的 .md 本就不该被扫（顶层 iterdir 会看到），仍需自排除
+            output_is_inside=False,
+        )
     pairs = plan.pairs
     outcome.skipped_dirs = plan.skipped_dirs
     outcome.ignored_dirs = plan.ignored_dirs
@@ -255,7 +274,7 @@ def convert_directory(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     log.debug("输出目录就绪: %s（recursive=%s）", output_dir, recursive)
-    _convert_pairs(pairs, lambda _src: options, progress, outcome)
+    _convert_pairs(pairs, options_factory or (lambda _src: options), progress, outcome)
     return outcome
 
 

@@ -14,7 +14,9 @@ from functools import lru_cache
 
 import mistune
 
+from . import site
 from .assets import SCOPE_CLASS, build_head, build_tail
+from .links import rewrite_wiki_links
 from .logging import get_logger
 from .plugins.callout import callout
 from .plugins.math import math
@@ -71,6 +73,13 @@ class RenderOptions:
     #: 默认给值而不是 None——「双击即所见」是本工具的既定取向，与
     #: KaTeX / Mermaid 同一待遇。
     highlight: str | None = DEFAULT_THEME
+    #: 站点模式：从当前页面到产物 _dtc/ 的相对前缀；None = 内联模式（默认）。
+    #: 给值后 <head>/tail 只输出 <link>/<script src>，不再内联任何 CSS/JS。
+    asset_base: str | None = None
+    #: 站点模式下要引用的用户样式表（相对 _dtc/ 的文件名或完整 URL）。
+    site_styles: tuple[str, ...] = ()
+    #: [[...]] wiki 链接的解析器；None = 不改写。按页面注入，见 links.py。
+    wiki_resolver: Callable[[str], str] | None = None
 
     @property
     def plugins(self) -> tuple[str, ...]:
@@ -165,6 +174,10 @@ def convert(src: str, options: RenderOptions | None = None) -> str:
     # Frontmatter 是笔记的元数据，不属于要发布的正文；在交给 mistune 之前
     # 整块丢掉。字段校验是 diagnose 的职责，两者互不影响。
     src = strip_frontmatter(src)
+    if opts.wiki_resolver is not None:
+        # 站点模式：把 [[...]] 先变成标准 Markdown 链接，交给 mistune 渲染。
+        # 解析器按页面绑定，因此只在启用站点模式时才走这一步。
+        src = rewrite_wiki_links(src, opts.wiki_resolver)
     md = create_converter(opts)
     body = md(src)
     log.debug(
@@ -181,16 +194,22 @@ def wrap_document(body: str, title: str, options: RenderOptions | None = None) -
     </body> 前；不传则不注入，保持旧行为（纯静态页面）。
     """
     opts = options
-    head_extra = (
-        build_head(
-            styles=opts.styles if opts else (),
-            sheets=opts.sheets if opts else (),
-            highlight_theme=opts.highlight if opts else DEFAULT_THEME,
+    if opts and opts.asset_base is not None:
+        # 站点模式：产物是可直接当服务器根目录的目录树，资源一律引用
+        # _dtc/ 下的本地文件，页面里不留内联 <style>/<script>。
+        head_extra = site.site_head(opts.asset_base, opts.highlight, opts.site_styles)
+        tail = site.site_tail(opts.asset_base, opts.highlight)
+    else:
+        head_extra = (
+            build_head(
+                styles=opts.styles if opts else (),
+                sheets=opts.sheets if opts else (),
+                highlight_theme=opts.highlight if opts else DEFAULT_THEME,
+            )
+            if opts
+            else ""
         )
-        if opts
-        else ""
-    )
-    tail = build_tail(highlight=opts.highlight if opts else DEFAULT_THEME) if opts else ""
+        tail = build_tail(highlight=opts.highlight if opts else DEFAULT_THEME) if opts else ""
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'

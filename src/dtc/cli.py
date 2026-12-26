@@ -19,9 +19,15 @@ from typing import Annotated
 
 import typer
 
-from . import ui
+from . import site, ui
 from ._version import __version__
-from .batch import convert_directory, convert_files, is_markdown
+from .batch import (
+    check_output_location,
+    convert_directory,
+    convert_files,
+    is_markdown,
+    plan_targets,
+)
 from .config import ConfigError, find_config, load_config
 from .core import (
     DEFAULT_DOC_TITLE,
@@ -35,6 +41,7 @@ from .diagnose import (
     render_diagnose_report,
     report_filename,
 )
+from .links import WikiResolver
 from .logging import get_logger, setup_cli_logging
 from .progress import make_progress
 
@@ -347,7 +354,11 @@ def _finish(ctx: typer.Context, outcome, output_dir: Path, config_path: Path | N
 
 
 def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> None:
-    """批量模式：把 source_dir 下的 Markdown 发布到配置 output。"""
+    """批量模式：把 source_dir 发布成一个可直接当服务器根目录的 output/。
+
+    资源（CSS/JS/字体）先落到 output/_dtc/，页面只引用它们；转完再补一份
+    裸样式的 index.html 目录树。全程只写文件，不启动任何服务器。
+    """
     config, config_path = _load_build_config(source_dir)
     log.info(
         "build: 源目录 %s → 输出 %s（配置 %s，recursive=%s）",
@@ -357,16 +368,65 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
         "build 开始: source=%s config=%s output=%s recursive=%s",
         source_dir, config_path, config.output, config.recursive,
     )
-    options = replace(_base_options(config), title=_derive_title(source_dir))
+
+    # 位置守卫必须早于 install_assets：否则拒绝时已往 output 里写了半截资源
+    try:
+        check_output_location(source_dir, config.output, config.recursive)
+    except ValueError as exc:
+        log.error("目录参数无效: %s", exc)
+        ui.failure(f"error: {exc}", stderr=True)
+        raise typer.Exit(code=2) from None
+
+    # 先在「资源目录还不存在」时算一次计划：它既是 wiki 链接的解析依据，
+    # 也让后面的转换不必再遍历一次目录。
+    plan = plan_targets(
+        source_dir, config.output, recursive=config.recursive, ignore=config.ignore,
+    )
+    if not plan.pairs:
+        # 空输入保持既有承诺：不凭空建输出目录、不改磁盘
+        log.warning("目录里没有可转换的 Markdown 文件: %s", source_dir)
+        progress = _build_progress(ctx, no_progress)
+        outcome = convert_directory(
+            source_dir, config.output, replace(_base_options(config), title=_derive_title(source_dir)),
+            recursive=config.recursive, ignore=config.ignore, progress=progress, plan=plan,
+        )
+        progress.close()
+        _finish(ctx, outcome, config.output, config_path)
+        return
+
+    try:
+        site_styles = site.install_assets(config.output, config.highlight, config.styles)
+    except (OSError, ValueError) as exc:
+        log.error("站点资源准备失败: %s", exc)
+        ui.failure(f"error: 站点资源准备失败 —— {exc}", stderr=True)
+        raise typer.Exit(code=2) from None
+
+    plan_map = {src: dst for src, dst in plan.pairs}
+    base = replace(
+        _base_options(config),
+        title=_derive_title(source_dir),
+        styles=(),                  # 站点模式不再内联用户样式
+        site_styles=site_styles,
+    )
+
+    def make_options(src: Path) -> RenderOptions:
+        return replace(
+            base,
+            asset_base=site.asset_base_for(config.output, plan_map[src]),
+            wiki_resolver=WikiResolver(plan.pairs, source_dir, src),
+        )
+
     progress = _build_progress(ctx, no_progress)
     try:
         outcome = convert_directory(
             source_dir,
             config.output,
-            options,
+            base,
             recursive=config.recursive,
             ignore=config.ignore,
             progress=progress,
+            options_factory=make_options,
+            plan=plan,
         )
     except ValueError as exc:
         progress.close()
@@ -374,6 +434,11 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
         ui.failure(f"error: {exc}", stderr=True)
         raise typer.Exit(code=2) from None
     progress.close()
+
+    if outcome.succeeded:
+        index = site.write_index(config.output, outcome.succeeded, title=source_dir.name)
+        ui.label("index:", f" {index}", style=ui.OK_STYLE)
+        log.info("目录树索引已写出: %s", index)
     _finish(ctx, outcome, config.output, config_path)
 
 

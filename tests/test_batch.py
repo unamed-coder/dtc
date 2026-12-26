@@ -401,15 +401,20 @@ def test_cli_creates_output_dir_recursively(tree, tmp_path):
     assert (tmp_path / "deep" / "nested" / "out" / "a.html").exists()
 
 
-def test_cli_full_flag_propagates(tree, tmp_path, monkeypatch):
-    """产物恒为完整文档，且与库调用结果一致。"""
+def test_cli_full_flag_propagates(tree, tmp_path):
+    """产物恒为完整文档；站点模式下仍是 core.convert 的那份页面外壳。"""
     _cfg(tree, 'recursive = false\n')   # output 默认 dist，与源目录同级
     res = runner.invoke(app, ["build", "--no-progress"])
     assert res.exit_code == 1          # bad.md 预期失败；好文件仍须按完整文档渲染
     text = (tmp_path / "dist" / "a.html").read_text(encoding="utf-8")
     assert "<!DOCTYPE html>" in text
-    # 目录模式的 <title> 取源目录名（tree 即 tmp_path 本身）
-    assert text == core.convert("# A\n\nhello\n", core.RenderOptions(title=tree.name))
+    # 目录模式的 <title> 取源目录名（tree 即 tmp_path 本身）；区别只在
+    # 资源改为引用 _dtc/ 下的本地文件，正文结构仍由 core.convert 决定。
+    expected = core.convert(
+        "# A\n\nhello\n",
+        core.RenderOptions(title=tree.name, asset_base="_dtc"),
+    )
+    assert text == expected
 
 
 def test_cli_help_has_no_separate_dir_command():

@@ -128,6 +128,27 @@ def katex_head() -> str:
     )
 
 
+def katex_bootstrap_js() -> str:
+    """KaTeX 引导脚本的纯 JS 正文，不含 <script> 外壳。
+
+    内联模式用 ``katex_bootstrap()`` 包一层标签；站点模式把它写进
+    ``bootstrap.js`` 再由页面引用。两条路径共用同一份逻辑，避免引导
+    脚本在「内联」与「外链」之间出现行为分叉。
+    """
+    return (
+        "document.addEventListener('DOMContentLoaded',function(){"
+        "if(typeof window.katex==='undefined'||typeof window.katex.render!=='function'){"
+        "console.warn('[dtc] KaTeX 未加载，公式保持原文（检查 CDN 是否可达）');"
+        "return;}"
+        "document.querySelectorAll('.math').forEach(function(el){"
+        "try{window.katex.render(el.textContent,el,{"
+        "displayMode:el.tagName==='DIV',throwOnError:false});}"
+        "catch(e){console.warn('[dtc] 公式渲染失败:',e&&e.message);}"
+        "});"
+        "});\n"
+    )
+
+
 def katex_bootstrap() -> str:
     """页面末尾执行：把 .math 节点交给 KaTeX 排版。
 
@@ -141,19 +162,25 @@ def katex_bootstrap() -> str:
     直接对节点渲染还顺带保住两件事：金额（$5）在服务端就已被判为纯文本、
     根本不会生成 .math 节点，所以这里不存在误伤风险；同时少一个 CDN 请求。
     """
+    return "<script>\n" + katex_bootstrap_js() + "</script>\n"
+
+
+def highlight_bootstrap_js() -> str:
+    """代码高亮引导的纯 JS 正文，不含 <script> 外壳。"""
     return (
-        "<script>\n"
         "document.addEventListener('DOMContentLoaded',function(){"
-        "if(typeof window.katex==='undefined'||typeof window.katex.render!=='function'){"
-        "console.warn('[dtc] KaTeX 未加载，公式保持原文（检查 CDN 是否可达）');"
+        "if(typeof window.hljs==='undefined'||typeof window.hljs.highlightElement!=='function'){"
+        "console.warn('[dtc] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
         "return;}"
-        "document.querySelectorAll('.math').forEach(function(el){"
-        "try{window.katex.render(el.textContent,el,{"
-        "displayMode:el.tagName==='DIV',throwOnError:false});}"
-        "catch(e){console.warn('[dtc] 公式渲染失败:',e&&e.message);}"
+        # 选择器字符串用**双引号**包：属性值那层是单引号 language-'...'，
+        # 外层若也用单引号，JS 字符串会在 [class*=' 处提前闭合，整段脚本
+        # 语法错误、代码块一个都不着色。这类错误正则断言看不出来，
+        # 只有 node --check 抓得到（test_katex_bootstrap_is_valid_js 覆盖）。
+        f'document.querySelectorAll(".{SCOPE_CLASS} pre>code[class*=\'language-\']").forEach(function(el){{'
+        "try{window.hljs.highlightElement(el);}"
+        "catch(e){console.warn('[dtc] 代码块高亮失败:',e&&e.message);}"
         "});"
         "});\n"
-        "</script>\n"
     )
 
 
@@ -172,43 +199,20 @@ def highlight_bootstrap() -> str:
     等宽排版。原因见下面选择器上的注释：hljs 会自动猜语言，猜错比不染
     更糟。
     """
-    return (
-        "<script>\n"
-        "document.addEventListener('DOMContentLoaded',function(){"
-        "if(typeof window.hljs==='undefined'||typeof window.hljs.highlightElement!=='function'){"
-        "console.warn('[dtc] highlight.js 未加载，代码块保持纯文本（检查 CDN 是否可达）');"
-        "return;}"
-        # 只处理带 language-* 的代码块。**必须**跳过没有语言类的：
-        # hljs.highlightElement 在元素无 language-* 时会走自动猜测
-        # （等价于 highlightAuto），裸 ``` 与缩进代码块就会被猜出一身
-        # 颜色——短样本上猜得极不可靠，而"染错色"比"没颜色"糟得多：
-        # 读者会以为那些被染色的词真有语法含义。
-        # mistune 只在 info string 有语种时才写 language-*（见其
-        # HTMLRenderer.block_code），所以"有没有类"就是"用户指没指定"的
-        # 准确判据，不必再解析 info string。
-        # 选择器字符串用**双引号**包：属性值那层是单引号 language-'...'，
-        # 外层若也用单引号，JS 字符串会在 [class*=' 处提前闭合，整段脚本
-        # 语法错误、代码块一个都不着色。这类错误正则断言看不出来，
-        # 只有 node --check 抓得到（test_katex_bootstrap_is_valid_js 覆盖）。
-        f'document.querySelectorAll(".{SCOPE_CLASS} pre>code[class*=\'language-\']").forEach(function(el){{'
-        "try{window.hljs.highlightElement(el);}"
-        "catch(e){console.warn('[dtc] 代码块高亮失败:',e&&e.message);}"
-        "});"
-        "});\n"
-        "</script>\n"
-    )
+    # 只处理带 language-* 的代码块。**必须**跳过没有语言类的：
+    # hljs.highlightElement 在元素无 language-* 时会走自动猜测
+    # （等价于 highlightAuto），裸 ``` 与缩进代码块就会被猜出一身
+    # 颜色——短样本上猜得极不可靠，而"染错色"比"没颜色"糟得多：
+    # 读者会以为那些被染色的词真有语法含义。
+    # mistune 只在 info string 有语种时才写 language-*（见其
+    # HTMLRenderer.block_code），所以"有没有类"就是"用户指没指定"的
+    # 准确判据，不必再解析 info string。
+    return "<script>\n" + highlight_bootstrap_js() + "</script>\n"
 
 
 def mermaid_bootstrap() -> str:
     """Mermaid 的 ESM 引导：只渲染本工具产出的 <div class="mermaid">。"""
-    return (
-        '<script type="module">\n'
-        f"import mermaid from '{MERMAID_ESM}';\n"
-        "mermaid.initialize({startOnLoad:false});\n"
-        "try{await mermaid.run({querySelector:'div.mermaid[data-dtc-mermaid]'});}"
-        "catch(e){console.warn('[dtc] Mermaid 渲染失败，图源保持原文:',e&&e.message);}\n"
-        "</script>\n"
-    )
+    return '<script type="module">\n' + mermaid_bootstrap_js() + "</script>\n"
 
 
 def _anchor_scope(css: str) -> str:
@@ -352,6 +356,29 @@ MERMAID_CSS = """
 def mermaid_style() -> str:
     """Mermaid 的宿主样式。与 Callout CSS 一样内联进 <head>，不依赖主题。"""
     return f"<style>\n{MERMAID_CSS.strip()}\n</style>\n"
+
+
+def dtc_style_css() -> str:
+    """本工具自带的结构样式（纯 CSS，无 <style> 外壳）。
+
+    站点模式把原本内联的三块样式合成一个 ``dtc.css`` 引用；顺序与
+    :func:`build_head` 内联时一致，用户样式排在它之后才能覆盖变量。
+    """
+    return "\n".join([
+        _anchor_scope(CALLOUT_CSS_PATH.read_text(encoding="utf-8").strip()),
+        HIGHLIGHT_CSS_PATH.read_text(encoding="utf-8").strip(),
+        MERMAID_CSS.strip(),
+    ]) + "\n"
+
+
+def mermaid_bootstrap_js(import_path: str = MERMAID_ESM) -> str:
+    """Mermaid ESM 引导的纯 JS 正文。``import_path`` 可换成本地相对路径。"""
+    return (
+        f"import mermaid from '{import_path}';\n"
+        "mermaid.initialize({startOnLoad:false});\n"
+        "try{await mermaid.run({querySelector:'div.mermaid[data-dtc-mermaid]'});}"
+        "catch(e){console.warn('[dtc] Mermaid 渲染失败，图源保持原文:',e&&e.message);}\n"
+    )
 
 
 def build_head(
