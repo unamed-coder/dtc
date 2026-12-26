@@ -150,14 +150,14 @@ dist/                       # 服务器根目录
 └── _dtc/                   # 站点运行所需的全部资源
     ├── dtc.css             # 自带的 Callout / 代码块基线 / Mermaid 宿主样式
     ├── katex.min.css · katex.min.js · fonts/
-    ├── mermaid.esm.min.mjs
+    ├── mermaid.esm.min.mjs · chunks/mermaid.esm.min/*.mjs  # ESM 入口 + 103 个分片
     ├── highlight.min.js · themes/<主题>.min.css
     ├── bootstrap.js · mermaid-bootstrap.mjs
     └── user-0.css …        # styles 里点名的本地 CSS
 ```
 
 - **JS/CSS 不再内联**：页面里只有 `<link>` 与 `<script src>`，指向 `_dtc/` 下的文件；资源相对当前页面解析（子目录里的页面用 `../_dtc/`），服务器被挂到子路径下也不会坏。
-- **前端依赖全部落地**：KaTeX（含字体）、Mermaid、highlight.js 与全部高亮主题随包分发，构建时拷进 `_dtc/`。构建期不联网，产物也不含任何 CDN 地址。
+- **前端依赖全部落地**：KaTeX（含字体）、Mermaid、highlight.js 与全部高亮主题随包分发，构建时拷进 `_dtc/`。构建期不联网，产物也不含任何 CDN 地址。Mermaid 的 ESM 入口靠 `./chunks/mermaid.esm.min/*.mjs` 懒加载各类图，这 103 个分片必须一并存在——只拷入口的话浏览器会拿到 404 回退的 `index.html`，按 `text/html` 拦下整个模块，表现为「Mermaid 全部 not found」。
 - **`index.html` 是目录树索引**：不带任何 CSS/JS 的裸 HTML，`<ul>/<li>/<a>` 由浏览器默认排版，列出本次构建产出的全部页面（含子目录），点开即可跳转。资源目录 `_dtc/` 不混进内容树里。空输入时不建目录、也不写索引，沿用「nothing to convert」的既有承诺。
 - **`styles` 的变化**：本地 CSS 拷成 `_dtc/user-*.css` 再引用，URL 仍是外链；顺序排在内置样式之后，照样能覆盖变量。
 - **只生成内容，不开设服务器**：不监听端口、不起后台进程，也没有运行时代码。用任意静态文件服务器把根目录指向 `output` 即可。

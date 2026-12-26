@@ -89,6 +89,51 @@ def test_all_frontend_assets_are_local(site_project: Path):
     assert "fonts/KaTeX_Main-Regular.woff2" in (a / "katex.min.css").read_text(encoding="utf-8")
 
 
+def _esm_closure(root: Path, entry: Path) -> set[Path]:
+    """从入口开始递归收集所有相对 import 的目标，模拟浏览器的 ESM 解析。"""
+    spec = re.compile(r'(?:from\s*|import\s*\(?\s*)["\']([^"\']+)["\']')
+    seen: set[Path] = set()
+    queue = [entry.resolve()]
+    while queue:
+        p = queue.pop()
+        if p in seen:
+            continue
+        # 不存在的目标也要留在闭包里，交给调用方断言「浏览器会 404」
+        seen.add(p)
+        if not p.is_file():
+            continue
+        for s in spec.findall(p.read_text(encoding="utf-8", errors="replace")):
+            if s.startswith("."):
+                queue.append((p.parent / s).resolve())
+    return seen
+
+
+def test_mermaid_esm_chunks_are_complete(site_project: Path):
+    """回归：mermaid.esm.min.mjs 只是入口，54+ 个分片必须一起落地。
+
+    曾经只拷了入口，浏览器 import ./chunks/mermaid.esm.min/chunk-*.mjs
+    拿到 404 回退的 index.html（text/html），整个 Mermaid 全部 not found。
+    这里按浏览器实际解析方式走一遍依赖闭包，任何缺失的分片都会立刻暴露。
+    """
+    assert _build().exit_code == 0
+    a = _outside(site_project) / ASSET_DIRNAME
+    entry = a / "mermaid.esm.min.mjs"
+    chunk_dir = a / "chunks" / "mermaid.esm.min"
+    assert chunk_dir.is_dir()
+    assert (chunk_dir / "chunk-STOV2HOB.mjs").is_file()
+
+    closure = _esm_closure(a, entry)
+    assert len(closure) > 50, f"ESM 依赖闭包异常地小：{len(closure)}"
+    missing = [p for p in closure if not p.is_file()]
+    assert not missing, f"浏览器会请求到不存在的文件：{missing[:5]}"
+    # 所有解析目标都必须还在服务器根目录内，不能越出 _dtc/ 指向别处
+    assert all(a.resolve() in p.parents for p in closure)
+
+    # 引导模块自身的 import 也必须闭合
+    boot = a / "mermaid-bootstrap.mjs"
+    assert _esm_closure(a, boot) <= set(closure | {boot.resolve()})
+
+
 def test_pages_reference_files_not_inline_css_js(site_project: Path):
     assert _build().exit_code == 0
     root = _outside(site_project)
