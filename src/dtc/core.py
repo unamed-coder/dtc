@@ -80,6 +80,9 @@ class RenderOptions:
     site_styles: tuple[str, ...] = ()
     #: [[...]] wiki 链接的解析器；None = 不改写。按页面注入，见 links.py。
     wiki_resolver: Callable[[str], str] | None = None
+    #: 模板层预处理函数（Markdown -> Markdown）；None = 不展开。按页面注入，
+    #: 见 template.py。core 只认 callable，不依赖模板引擎本身。
+    template_renderer: Callable[[str], str] | None = None
 
     @property
     def plugins(self) -> tuple[str, ...]:
@@ -136,8 +139,9 @@ def _build_converter(escape: bool, hard_wrap: bool, plugin_specs: tuple):
     构造完成后实例不再持有与单次输入相关的状态，可以安全复用；实测同一
     实例连续渲染同一段文本结果完全一致。
 
-    缓存键不含 ``RenderOptions`` 整体：title、styles、sheets、highlight 都在
-    ``wrap_document`` 阶段消费，与解析器无关，拿整个 options 当键会为每个
+    缓存键不含 ``RenderOptions`` 整体：title、styles、sheets、highlight 在
+    ``wrap_document`` 阶段消费，wiki_resolver / template_renderer 在解析前
+    的文本预处理阶段消费，都与解析器无关，拿整个 options 当键会为每个
     不同标题白建一个实例。插件集合恒为固定几项，故实际组合数有限。
     """
     return mistune.create_markdown(
@@ -174,6 +178,10 @@ def convert(src: str, options: RenderOptions | None = None) -> str:
     # Frontmatter 是笔记的元数据，不属于要发布的正文；在交给 mistune 之前
     # 整块丢掉。字段校验是 diagnose 的职责，两者互不影响。
     src = strip_frontmatter(src)
+    if opts.template_renderer is not None:
+        # 先展开模板：组件产出的仍是 Markdown（含嵌套组件与 [[...]]），
+        # 要整体交给 mistune 解析；wiki 改写排在后面才能按构建树解析它们。
+        src = opts.template_renderer(src)
     if opts.wiki_resolver is not None:
         # 站点模式：把 [[...]] 先变成标准 Markdown 链接，交给 mistune 渲染。
         # 解析器按页面绑定，因此只在启用站点模式时才走这一步。

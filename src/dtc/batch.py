@@ -87,6 +87,7 @@ def plan_targets(
     recursive: bool = False,
     ignore: tuple[Pattern, ...] = (),
     output_is_inside: bool = False,
+    exclude_dirs: Sequence[Path] = (),
 ) -> _Plan:
     """列出本批要转换的 (源文件, 目标文件) 对，以及跳过的目录/文件/忽略计数。
 
@@ -107,6 +108,10 @@ def plan_targets(
 
     忽略目录会**整棵剪掉、不再往下遍历**，而被剪掉目录
     里的 .md 不计入 ignored 计数——它们从未被考察过，报数会让人以为逐个判断过。
+
+    ``exclude_dirs`` 是额外的绝对目录白名单（模板搜索目录）。它们按 resolve
+    后比对整棵剪掉，与 ignore 规则无关：模板目录可能在源外，相对路径形式的
+    ignore 规则表达不了；用户若在模板目录里写 .md 片段，也不该被当日记发布。
     """
     pairs: list[tuple[Path, Path]] = []
     skipped_dirs = 0
@@ -115,6 +120,7 @@ def plan_targets(
     ignored = 0
     # 输出目录的自排除只在它在源内时才有意义；resolve 后比较能识破符号链接绕行
     out_resolved = output_dir.resolve() if not output_is_inside else None
+    excluded = {d.resolve() for d in exclude_dirs}
 
     def walk(dir_path: Path) -> None:
         """深度优先遍历一个目录，先判目录再进其内容。
@@ -137,7 +143,13 @@ def plan_targets(
                     skipped_dirs += 1
                     log.debug("跳过子目录（非递归）: %s", entry)
                     continue
-                if out_resolved is not None and entry.resolve() == out_resolved:
+                resolved = entry.resolve()
+                if resolved in excluded:
+                    # 不计入 ignored_dirs：汇总那行写的是「被 ignore 规则」，
+                    # 模板目录是工具资产、不是规则命中，报出来反而误导。
+                    log.debug("跳过模板目录（整棵剪掉）: %s", entry)
+                    continue
+                if out_resolved is not None and resolved == out_resolved:
                     log.debug("跳过输出目录自身: %s", entry)
                     continue
                 rel = entry.relative_to(input_dir)
@@ -201,6 +213,7 @@ def convert_directory(
     progress=None,
     options_factory: Callable[[Path], core.RenderOptions] | None = None,
     plan: _Plan | None = None,
+    exclude_dirs: Sequence[Path] = (),
 ) -> BatchOutcome:
     """把 input_dir 下的 .md 全部转成同名 .html 写进 output_dir。
 
@@ -232,6 +245,7 @@ def convert_directory(
             # 让 plan_targets 把输出目录自身剪掉：源文件集合在开写前就固定，
             # 即使 output 在源内、即使本目录已有上一次的产物，也不会回扫。
             output_is_inside=False,
+            exclude_dirs=exclude_dirs,
         )
     pairs = plan.pairs
     outcome.skipped_dirs = plan.skipped_dirs

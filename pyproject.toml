@@ -12,6 +12,7 @@ dependencies = [
     "pyyaml>=6.0.5",
     "rich>=13.8.0",
     "typer>=0.29.3,<0.30",
+    "minijinja>=3.1,<4",
 ]
 
 [project.scripts]

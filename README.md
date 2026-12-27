@@ -54,6 +54,7 @@ styles = ["assets/extra.css", "https://example.com/theme.css"]
 escape_html = false
 hard_wrap = false
 recursive = false
+templates = ["templates"]       # 省略即用默认目录
 ```
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -65,6 +66,7 @@ recursive = false
 | `hard_wrap` | 布尔 | `false` | 单个换行渲染成 `<br>` |
 | `recursive` | 布尔 | `false` | 是否递归处理子目录 |
 | `ignore` | 字符串数组 | `[]` | 不转换的目录名 / 文件名，见下 |
+| `templates` | 字符串数组 | `["templates"]` | 模板搜索目录，相对**配置文件所在目录**解析；按数组顺序查找，见 [模板](#模板templates) |
 
 **没有配置文件不是错误**：找不到就用上表的默认值，`dist/` 落地，一个裸 Markdown 仓库直接能跑。
 
@@ -75,6 +77,7 @@ recursive = false
 - **Windows 上写绝对路径要用正斜杠或单引号。** TOML 基本字符串（双引号）
   里 `\` 是转义符，`output = "C:\site"` 会报 `Invalid hex value`；写成
   `output = "C:/site"` 或字面字符串 `output = 'C:\site'` 即可。
+- **`templates` 相对配置文件所在目录**，写多个就按顺序查找；目录不存在不算错误（裸仓库不必先建空文件夹），但存在却不是目录或不可读会在开写前报错退出 2。带 `..` 的路径先折成规范路径。
 - **未知字段、类型错误、主题名拼错一律报错退出 2**（`diagnose_exclude` 是唯一例外：它由 `diagnose` 自己读，`build` 只放行不解析），不静默忽略。配置里写错字段名却按默认值安静跑完，产物看着正常但样式全不对，是最难查的一类问题。报错会给出合法字段清单，拼错名字还会提示「是不是想写 output」。
 
 ```bash
@@ -111,6 +114,7 @@ ignore = [
 
 - **两条路径，都不从标准输入读**：省略 `input` 时批量构建当前目录；显式给出一个或多个 Markdown 文档时做临时转换（见下节）。给目录当 `input` 是用法错误。
 - **产物恒为完整 HTML5 页面**，没有片段模式。批量模式生成可当服务器根目录的静态站点（见 [静态站点目录](#静态站点目录批量模式)），`<title>` 取源目录名；临时模式下每篇取自己的文件名（不含后缀），标签页能分辨得开。
+- **模板在最前、wiki 在最后**：正文依次经过「剥 Frontmatter → 展开模板 → 改写 `[[...]]` → mistune 解析」。组件产出的仍是 Markdown（含嵌套组件与 wiki 链接），所以整体会再解析一遍；见 [模板](#模板templates)。
 - **开头的 YAML Frontmatter 在渲染时被整块忽略**，只发布它之后的正文。字段是否合法由 `dtc diagnose` 校验（见 [Frontmatter 检查](#frontmatter-检查)），两者互不影响：元数据不进产物，正文里的 `---` 水平线照常渲染。缺少结束 `---` 的畸形块不算 Frontmatter，会原样渲染，由 diagnose 报错。
 - 批量模式非递归时（默认）只处理顶层 `*.md` / `*.markdown`，子目录与其他文件跳过并在末尾汇总数量。
 - 单个文件失败不影响同批，失败文件不留 `.html`。
@@ -175,6 +179,81 @@ dist/                       # 服务器根目录
 | `[[nope]]` | 目标不在构建树里：记一条 WARNING，仍给出 `nope.html` 相对链接（浏览器里表现为 404），不静默丢内容 |
 
 解析依据是**本次真正会产出的页面集合**：被 `ignore` 排除、或根本不存在的目标不会假装存在。围栏代码块、缩进代码块与行内 `` ` `` 里的 `[[]]` 一律不改写。临时模式与库调用 `convert()` 不处理 `[[]]`，保持内联单文件的旧行为。
+
+## 模板：`templates/`
+
+想复用文本、组件和提示块时，在仓库根、`dtc.toml` 旁边放一个 **`templates/`** 目录（不带下划线，跟日记内容平级），写 `.j2` 文件：
+
+```text
+E:\diary\
+├── dtc.toml
+├── templates/          # 模板根目录
+│   ├── ui.j2           # 组件（macro）
+│   ├── partials/
+│   │   └── header.j2   # include 可带路径
+│   └── prompts.j2
+├── 13/ · 14/ …         # 日记正文
+└── site/               # 产物（服务器根目录）
+```
+
+模板**只在构建期被读取**：不拷进 `_dtc/`、不进产物目录树、不增产物体积，也不开任何服务。模板目录会被遍历整棵剪掉，所以里面就算放 `.md` 片段也不会被当日记发布；`diagnose` 同样豁免根目录的 `templates`。换目录名时写 `templates = ["shared/components"]`，并记得在 `diagnose_exclude` 里排除它。
+
+### 写法
+
+用 MiniJinja 语法，但定界符加了一层 `tpl` 前缀，避免跟公式 `$...$`、围栏块、`[[...]]` 和正文里的 `{{ 普通花括号 }}` 抢字符：
+
+| 用途 | 写法 |
+| --- | --- |
+| 求值 | `{{tpl: page.title }}` |
+| 语句 | `{%tpl import "ui.j2" as ui %}` |
+| 注释 | `{#tpl 这条不输出 #}` |
+
+`templates/ui.j2`：
+
+```jinja
+{%tpl macro note(title, tone="tip", items=[], opts={}) %}
+> [!{{tpl: tone }}] {{tpl: title }}
+{%tpl for it in items %}> - {{tpl: it }}
+{%tpl endfor %}
+{%tpl if caller is defined %}> {{tpl: caller() }}{%tpl endif %}
+{%tpl endmacro %}
+```
+
+日记里：
+
+```markdown
+{%tpl import "ui.j2" as ui %}
+{%tpl include "partials/header.j2" %}
+
+{%tpl call ui.note("外层", "warning", ["a", "b", "c"], {"k": 1}) %}
+里面 **照常是 Markdown**，也能写 [[b]]，还能再嵌一层
+{%tpl call ui.note("内层") %}第三层 + $x^2${%tpl endcall %}
+{%tpl endcall %}
+```
+
+- **位置传参** `"外层"`、**关键字传参** `tone="warning"`、**默认参数** `tone="tip"` 都走 macro 签名。
+- **不限数量传参**用集合参数 `items=[]` / `opts={}`：MiniJinja 是受限执行引擎，没有语法级 `varargs` / `*args`，真写 `*rest` 会当场语法错。列表和表想装多少项装多少项。
+- **嵌套**是原生能力：`{%tpl call %}` + `caller()` 做块级组件（提示/卡片），macro 之间可互调，`include` / `import` 可以再带别的模板，层数不限。
+- `strict` 未定义变量：拼错名字当场报错，不静默变空串。
+
+### 上下文
+
+模板能拿到本次构建的页面信息，全部是普通数据（dict / list / 字符串），不是 Python 对象：
+
+```jinja
+{{tpl: page.title }} · {{tpl: page.asset_base }} · {{tpl: page.root }}
+{%tpl for p in site.pages %}[{{tpl: p.title }}]({{tpl: p.href }}){%tpl endfor %}
+```
+
+`site.pages` 里的 `href` 与 `page.root` 都已经按**当前页面所在目录**算好相对路径，跟 `[[...]]` 的口径一致；`page.title` 就是该页 `<title>`（批量模式取源目录名，临时模式取文件名），`page.src` / `page.out` 是相对仓库根的路径。MiniJinja 不提供任意 Python 属性访问，所以别指望在模板里调 `Path` 的方法；真要 Python 侧能力得另行注册函数。
+
+### 出错怎么办
+
+- 模板目录存在却不是目录、或不可读：配置错误，**退出 2**，开写前就拦下，不留半截产物。
+- 某篇文档里的模板语法错、变量未定义、`include` 找不到：算**这一篇转换失败**，按惯例隔离，退出 1，同批其它文件照常产出、失败文件不留 `.html`。报错带引擎的种类、模板名与行列号，例如 `模板展开失败 [UndefinedError] <string>:2`。
+- `include` 互相递归由渲染指令数上限兜住，不会无限跑下去。
+
+三种调用路径都支持模板：批量站点模式、`build <文件...>` 临时模式、以及直接调 `dtc.core.convert()` 时给 `RenderOptions(template_renderer=...)`。
 
 ## 样式边界
 
@@ -310,6 +389,7 @@ diagnose_exclude = [
 ```
 
 - 相对路径按**配置文件所在目录**解析，从子目录调用也指向同一处。
+- 根目录默认的 `templates/` 已内置豁免，不用写进来；`templates` 配了自定义目录名时，把新名字加到这里。
 - 排除项会在汇总里报一行 `excluded: N 项按 diagnose_exclude 未检查`，不会悄悄少查东西。
 - 只读取这一个键，不走 `build` 那套严格配置校验：配置里主题名拼错、有未知字段、甚至 TOML 语法坏掉，体检照样能跑，只会打一条提示并退化成「不应用排除项」。`build` 也把这个字段当合法名字放行，不会报未知字段。
 
@@ -336,6 +416,7 @@ src/dtc/
 ├── assets.py       # CDN 地址、高亮主题白名单、<head> 资源拼装、引导脚本
 ├── site.py         # 静态站点目录：本地资源、外链 head/tail、目录树索引
 ├── links.py        # [[...]] wiki 链接的改写与按构建树解析
+├── template.py     # 模板层：MiniJinja 环境、页面上下文、Markdown 预处理
 ├── vendor/         # 随包分发的前端库（KaTeX / Mermaid / highlight.js / 主题 / 字体）
 ├── core.py         # mistune 封装，纯函数，不认识 CLI 也不认识配置
 └── plugins/        # 自研扩展：callout / mermaid / math 及各自家 CSS
@@ -362,4 +443,5 @@ uv run mypy                           # 类型检查（配置见 pyproject.toml�
 - 批量模式自带前端库，离线也有颜色；临时模式（`build <文件...>`）仍内联 CSS/JS 并引用 CDN
 - 除代码块外不提供任何内置排版样式
 - 原始 HTML 默认原样透出（等价于「输入可信」假设）；处理不可信输入时请设 `escape_html = true`
+- 模板引擎是 MiniJinja：没有语法级 `*args` / `**kwargs`，不限数量传参走 `items=[]` / `opts={}` 这类集合参数；模板上下文只含普通数据，不能调 Python 对象的方法
 - 未测 CommonMark 一致性套件，仅覆盖常用语法

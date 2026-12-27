@@ -22,6 +22,7 @@ import typer
 from . import site, ui
 from ._version import __version__
 from .batch import (
+    HTML_SUFFIX,
     convert_directory,
     convert_files,
     is_markdown,
@@ -43,6 +44,7 @@ from .diagnose import (
 from .links import WikiResolver
 from .logging import get_logger, setup_cli_logging
 from .progress import make_progress
+from .template import build_environment, make_renderer, page_context
 
 app = typer.Typer(
     name=ui.BRAND,
@@ -234,8 +236,9 @@ DiagnoseOutputOpt = Annotated[
 def _check_paths(config, source_dir: Path) -> None:
     """校验配置里指向本地文件的路径，把问题在开写之前一次说清。
 
-    只查 styles：output 的嵌套问题由 batch 层判断（它才知道 recursive 语义），
-    这里不重复。
+    查 styles 与 templates；output 的嵌套问题由 batch 层判断（它才知道
+    recursive 语义），这里不重复。模板目录允许不存在（裸仓库不必先建空
+    文件夹），但存在却不是目录、或不可读，必须在这里拦下而不是留到渲染。
     """
     problems: list[str] = []
     for item in config.styles:
@@ -246,6 +249,13 @@ def _check_paths(config, source_dir: Path) -> None:
             problems.append(f"styles 里的 {path} 不存在")
         elif not path.is_file():
             problems.append(f"styles 里的 {path} 不是文件")
+    for path in config.templates:
+        if not path.exists():
+            continue
+        if not path.is_dir():
+            problems.append(f"templates 里的 {path} 不是目录")
+        elif not os.access(path, os.R_OK):
+            problems.append(f"templates 里的 {path} 不可读")
     if problems:
         raise ConfigError("；".join(problems))
 
@@ -372,6 +382,7 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
     # 也让后面的转换不必再遍历一次目录。
     plan = plan_targets(
         source_dir, config.output, recursive=config.recursive, ignore=config.ignore,
+        exclude_dirs=config.templates,
     )
     if not plan.pairs:
         # 空输入保持既有承诺：不凭空建输出目录、不改磁盘
@@ -399,12 +410,28 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
         styles=(),                  # 站点模式不再内联用户样式
         site_styles=site_styles,
     )
+    env = build_environment(config.templates)
+    page_list = [(s.stem, d) for s, d in plan.pairs]
 
     def make_options(src: Path) -> RenderOptions:
+        dst = plan_map[src]
+        asset_base = site.asset_base_for(config.output, dst)
         return replace(
             base,
-            asset_base=site.asset_base_for(config.output, plan_map[src]),
+            asset_base=asset_base,
             wiki_resolver=WikiResolver(plan.pairs, source_dir, src),
+            template_renderer=make_renderer(
+                env,
+                page_context(
+                    title=base.title,
+                    src=src,
+                    dst=dst,
+                    root=source_dir,
+                    pages=page_list,
+                    output_root=config.output,
+                    asset_base=asset_base,
+                ),
+            ),
         )
 
     progress = _build_progress(ctx, no_progress)
@@ -418,6 +445,7 @@ def _build_batch(ctx: typer.Context, source_dir: Path, no_progress: bool) -> Non
             progress=progress,
             options_factory=make_options,
             plan=plan,
+            exclude_dirs=config.templates,
         )
     except ValueError as exc:
         progress.close()
@@ -457,10 +485,25 @@ def _build_single(ctx: typer.Context, files: list[Path], no_progress: bool) -> N
     )
 
     base = _base_options(config)
+    env = build_environment(config.templates)
+    page_list = [(f.stem, single_dir / (f.stem + HTML_SUFFIX)) for f in files]
 
     def make_options(src: Path) -> RenderOptions:
         # 单篇独立成页，标签页与书签靠自己的文件名区分
-        return replace(base, title=src.stem)
+        return replace(
+            base,
+            title=src.stem,
+            template_renderer=make_renderer(
+                env,
+                page_context(
+                    title=src.stem,
+                    src=src,
+                    dst=single_dir / (src.stem + HTML_SUFFIX),
+                    root=cwd,
+                    pages=page_list,
+                ),
+            ),
+        )
 
     progress = _build_progress(ctx, no_progress)
     try:

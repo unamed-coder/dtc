@@ -66,7 +66,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .batch import MD_SUFFIXES
-from .config import find_config
+from .config import DEFAULT_TEMPLATE_DIRNAME, find_config
 from .frontmatter import inspect_diary
 from .logging import get_logger
 
@@ -87,8 +87,9 @@ _VOLUME_NAME = re.compile(r"^\d{2}$")
 #: 因为标准日记本该用独立标题。
 _TIME_NUMBER_SHAPE = re.compile(r"^\d{6}[A-Za-z]{3}$")
 
-#: 根目录下不算日记内容的名字
-_ROOT_EXEMPT = frozenset({"dtc.toml"})
+#: 根目录下不算日记内容的名字（工具资产）。默认模板目录同级平放，
+#: 用户自定义目录名时用 diagnose_exclude 排除。
+_ROOT_EXEMPT = frozenset({"dtc.toml", DEFAULT_TEMPLATE_DIRNAME})
 
 #: dtc.toml 里 diagnose 专属的排除字段
 _EXCLUDE_KEY = "diagnose_exclude"

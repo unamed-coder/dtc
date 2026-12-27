@@ -32,6 +32,10 @@ log = get_logger("config")
 #: 多个候选名只会让「到底哪个生效」变得需要查文档。
 CONFIG_FILENAME = "dtc.toml"
 
+#: 默认模板目录名。刻意不带下划线：它就是仓库里一个看得见的普通目录，
+#: 与日记内容平级。diagnose 要把它当工具资产豁免，见 diagnose._ROOT_EXEMPT。
+DEFAULT_TEMPLATE_DIRNAME = "templates"
+
 #: 支持的配置字段及其类型。只有这里的名字合法，且类型必须严格匹配
 #: （bool 是 int 的子类，所以 bool 字段要单独排除 int，见 _check_type）。
 FIELDS: dict[str, type] = {
@@ -42,6 +46,7 @@ FIELDS: dict[str, type] = {
     "hard_wrap": bool,
     "recursive": bool,
     "ignore": list,
+    "templates": list,
 }
 
 #: 各字段默认值。output 默认 dist——源目录下的一个独立子目录，作为静态
@@ -55,6 +60,7 @@ DEFAULTS: dict[str, Any] = {
     "hard_wrap": False,
     "recursive": False,
     "ignore": [],
+    "templates": [DEFAULT_TEMPLATE_DIRNAME],
 }
 
 #: 其它子命令专属的字段。build 只把它们当作「合法名字」放行，不解析、
@@ -83,6 +89,8 @@ class Config:
     recursive: bool
     #: 编译好的忽略规则。空元组 = 不忽略任何东西
     ignore: tuple[Pattern, ...]
+    #: 模板搜索目录（绝对路径），按配置顺序；相对项以配置目录为基准
+    templates: tuple[Path, ...]
     #: 配置文件所在目录；相对路径的解析基准，也是配置生效的根
     root: Path
     #: 实际读到的配置文件路径；用默认配置时为 None
@@ -105,9 +113,16 @@ class Config:
         # 只有 output 仍是「cwd 下的裸相对名」时才重锚；用户若显式写了
         # ./dist 也一样，因为 tomllib 一读就拼上了 cwd。
         base = source_dir.resolve()
-        if self.output.parent == Path.cwd() and self.output.name == DEFAULTS["output"]:
-            return replace(self, output=base / self.output.name, root=base)
-        return self
+        cwd = Path.cwd()
+        # 默认配置里 templates 也是以 cwd 为基准的裸相对名，跟 output 一起重锚，
+        # 免得从别的目录调用时模板搜索路径还钉在调用处。
+        dirs = tuple(
+            base / d.name if d.parent == cwd and d.name == DEFAULT_TEMPLATE_DIRNAME else d
+            for d in self.templates
+        )
+        if self.output.parent == cwd and self.output.name == DEFAULTS["output"]:
+            return replace(self, output=base / self.output.name, root=base, templates=dirs)
+        return replace(self, templates=dirs)
 
 
 def find_config(start: Path, *, stop_at: Path | None = None) -> Path | None:
@@ -152,6 +167,7 @@ def load_config(path: Path | None) -> Config:
             hard_wrap=DEFAULTS["hard_wrap"],
             recursive=DEFAULTS["recursive"],
             ignore=(),
+            templates=(Path.cwd() / DEFAULT_TEMPLATE_DIRNAME,),
             root=Path.cwd(),
             source=None,
         )
@@ -186,6 +202,7 @@ def load_config(path: Path | None) -> Config:
     highlight = _normalize_highlight(values["highlight"], path)
     styles = _normalize_styles(values["styles"], root, path)
     ignore = _normalize_ignore(values["ignore"], path)
+    template_dirs = _normalize_template_dirs(values["templates"], root, path)
 
     # normpath 折掉 ".."：output = "../site" 若原样留着，下游做前缀比较时
     # 会把 E:\diary\..\diary-site 误判成在 E:\diary 里面，日志也难读。
@@ -200,6 +217,7 @@ def load_config(path: Path | None) -> Config:
         hard_wrap=values["hard_wrap"],
         recursive=values["recursive"],
         ignore=ignore,
+        templates=template_dirs,
         root=root,
         source=path,
     )
@@ -305,6 +323,29 @@ def _normalize_styles(value: list, root: Path, path: Path) -> tuple[str, ...]:
             out.append(text)
         else:
             out.append(str((root / text).resolve()))
+    return tuple(out)
+
+
+def _normalize_template_dirs(value: list, root: Path, path: Path) -> tuple[Path, ...]:
+    """templates 逐项校验：转成以配置目录为基准的绝对目录路径。
+
+    与 styles 同理必须转绝对：build 可能在仓库任意子目录被调用，相对路径
+    若按 cwd 解析，同一份配置会指向不同目录。目录**存在与否不在这里校验**：
+    默认目录 templates/ 不该逼每个裸仓库都先建一个空文件夹；交给 CLI 的
+    _check_paths 在开写前确认「若存在则必须是目录」。
+    """
+    out: list[Path] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ConfigError(
+                f"{path} 的 templates 里有一项不是字符串：{_type_name(item)}（{item!r}）"
+            )
+        text = item.strip()
+        if not text:
+            raise ConfigError(f"{path} 的 templates 里有空字符串项")
+        if _looks_like_url(text):
+            raise ConfigError(f"{path} 的 templates 只接受本地目录，不接受 URL：{text!r}")
+        out.append(Path(os.path.normpath(root / text)))
     return tuple(out)
 
 
