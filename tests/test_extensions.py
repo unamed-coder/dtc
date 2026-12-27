@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import pathlib
 import re
 import tempfile
 
@@ -16,6 +15,7 @@ import pytest
 
 from dtc.assets import build_tail
 from dtc.core import RenderOptions, convert
+from dtc.site import VENDOR_DIR
 
 
 def _strip_injected(html: str) -> str:
@@ -264,23 +264,39 @@ const fs = require('fs');
 const {JSDOM} = require('jsdom');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const katexJs = fs.readFileSync(process.argv[3], 'utf8');
+// 第 4 个参数留空 = 模拟「没加载 mhchem 扩展」，用来对照 \\ce 的差异
+const mhchemJs = process.argv[4] ? fs.readFileSync(process.argv[4], 'utf8') : '';
+const bs = String.fromCharCode(92);
 const html = '<!DOCTYPE html><body><div class="dtc">'
   + '<p>行内 $x$ 与金额 $5 和 $10</p>'
   + '<span class="math">e^{i\\pi}+1=0</span>'
   + '<div class="math">\\int_0^1 x^2\\,dx</div>'
+  + '<span class="math" id="ce">' + bs + 'ce{H2O}</span>'
   + '</div></body>';
 const dom = new JSDOM(html, {runScripts: 'outside-only', pretendToBeVisual: true});
 const w = dom.window;
-w.eval(katexJs);
 const warns = [];
 w.console.warn = (...a) => warns.push(a.join(' '));
+w.eval(katexJs);
+if (mhchemJs) {
+  // 浏览器里这是单独一个 <script>，报错不会阻断后面的 bootstrap.js
+  try { w.eval(mhchemJs); }
+  catch (e) { warns.push('[dtc] mhchem 未加载: ' + e.message); }
+}
 w.eval(src);
 w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+const ce = w.document.getElementById('ce');
 const out = {
   katex: w.document.querySelectorAll('.katex').length,
   mathNodes: w.document.querySelectorAll('.math').length,
   warns: warns,
   amountKept: /[$]5 和 [$]10/.test(w.document.querySelector('.dtc').innerHTML),
+  ce: {
+    katex: !!ce.querySelector('.katex'),
+    // throwOnError:false 下未定义的控制序列会被染成红色原文（#cc0000）
+    red: ce.innerHTML.indexOf('#cc0000') >= 0,
+    text: ce.textContent,
+  },
 };
 console.log('RESULT ' + JSON.stringify(out));
 """
@@ -294,9 +310,10 @@ def test_katex_renders_in_real_dom(tmp_path):
 
     if not shutil.which("node"):
         pytest.skip("需要 node")
-    katex_js = pathlib.Path("/tmp/katex.min.js")
-    if not katex_js.exists():
-        pytest.skip("需要本地 katex.min.js 才能做真实渲染验证")
+    katex_js = VENDOR_DIR / "katex.min.js"
+    mhchem_js = VENDOR_DIR / "mhchem.min.js"
+    if not katex_js.is_file() or not mhchem_js.is_file():
+        pytest.skip("需要随包分发的 katex.min.js / mhchem.min.js")
 
     tail = build_tail()
     boot = re.search(r"<script>(.*?)</script>", tail, re.S)
@@ -306,7 +323,7 @@ def test_katex_renders_in_real_dom(tmp_path):
     runner = tmp_path / "run.js"
     runner.write_text(_KATEX_RUNTIME_JS, encoding="utf-8")
     proc = subprocess.run(
-        ["node", str(runner), "/dev/stdin", str(katex_js)],
+        ["node", str(runner), "/dev/stdin", str(katex_js), str(mhchem_js)],
         input=boot.group(1), text=True, capture_output=True,
     )
     assert proc.returncode == 0, f"jsdom 运行失败: {proc.stderr}"
@@ -315,12 +332,55 @@ def test_katex_renders_in_real_dom(tmp_path):
     assert line, f"没有拿到结果: {proc.stdout} {proc.stderr}"
     out = json.loads(line[len("RESULT "):])
 
-    assert out["katex"] == 2, (
-        f"两个 .math 节点都应被渲染成 .katex，实际 {out['katex']} 个。"
+    assert out["katex"] == 3, (
+        f"三个 .math 节点都应被渲染成 .katex，实际 {out['katex']} 个。"
         f"warns={out['warns']}"
     )
     assert out["warns"] == [], f"引导脚本不应报警: {out['warns']}"
     assert out["amountKept"], "金额 $5 和 $10 必须原样保留"
+    assert out["ce"]["katex"] and not out["ce"]["red"], (
+        "\\ce{H2O} 必须被 mhchem 展开成真正的化学式，而不是红色原文"
+    )
+
+
+def test_mhchem_is_what_makes_ce_work(tmp_path):
+    """回归：\\ce 不属于 KaTeX 本体，缺 contrib/mhchem.min.js 就退化成红字。
+
+    同一份引导脚本、同一份 KaTeX，只差 mhchem 这一个扩展，跑两遍真实 DOM
+    对照。这样「补齐差异」有可执行的证据，而不是只断言某个 URL 出现了。
+    """
+    import json
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("需要 node")
+    katex_js = VENDOR_DIR / "katex.min.js"
+    mhchem_js = VENDOR_DIR / "mhchem.min.js"
+    if not katex_js.is_file() or not mhchem_js.is_file():
+        pytest.skip("需要随包分发的 katex.min.js / mhchem.min.js")
+
+    boot = re.search(r"<script>(.*?)</script>", build_tail(), re.S).group(1)
+    runner = tmp_path / "run.js"
+    runner.write_text(_KATEX_RUNTIME_JS, encoding="utf-8")
+
+    def run(mhchem: str | None) -> dict:
+        proc = subprocess.run(
+            ["node", str(runner), "/dev/stdin", str(katex_js), *([mhchem] if mhchem else [])],
+            input=boot, text=True, capture_output=True,
+        )
+        assert proc.returncode == 0, f"jsdom 运行失败: {proc.stderr}"
+        line = next(c for c in proc.stdout.splitlines() if c.startswith("RESULT "))
+        return json.loads(line[len("RESULT "):])
+
+    without = run(None)
+    with_mhchem = run(str(mhchem_js))
+    assert without["ce"]["katex"] and without["ce"]["red"], (
+        "对照组应复现 bug：没有 mhchem 时 \\ce 被渲染成红色未定义控制序列"
+    )
+    assert with_mhchem["ce"]["katex"] and not with_mhchem["ce"]["red"], (
+        "加载 mhchem 后 \\ce 必须真正展开成化学式"
+    )
 
 
 def test_katex_bootstrap_survives_missing_katex(tmp_path):
@@ -331,9 +391,6 @@ def test_katex_bootstrap_survives_missing_katex(tmp_path):
 
     if not shutil.which("node"):
         pytest.skip("需要 node")
-    katex_js = pathlib.Path("/tmp/katex.min.js")
-    if not katex_js.exists():
-        pytest.skip("需要本地 katex.min.js")
 
     tail = build_tail()
     boot = re.search(r"<script>(.*?)</script>", tail, re.S).group(1)

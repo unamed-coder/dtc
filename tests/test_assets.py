@@ -9,6 +9,7 @@ from __future__ import annotations
 from dtc.assets import (
     KATEX_CSS,
     KATEX_JS,
+    KATEX_MHCHEM_JS,
     MERMAID_ESM,
     build_head,
     build_tail,
@@ -23,9 +24,14 @@ def test_head_has_no_sri_attributes():
 
 
 def test_katex_assets_present_and_ordered():
-    """样式表先于本体。顺序反了首屏会闪一下无样式公式。"""
+    """样式表先于本体，本体先于 mhchem 扩展。
+
+    mhchem 的 UMD 包装要从全局 window.katex 上注册 \\ce / \\pu 宏；
+    defer 脚本按文档顺序执行，顺序反了化学式会静默退化成红字原文。
+    """
     head = build_head()
-    assert head.index(KATEX_CSS) < head.index(KATEX_JS)
+    assert head.index(KATEX_CSS) < head.index(KATEX_JS) < head.index(KATEX_MHCHEM_JS)
+    assert '<script src="' + KATEX_MHCHEM_JS + '" defer></script>' in head
 
 
 def test_katex_auto_render_not_loaded():
@@ -42,8 +48,19 @@ def test_katex_auto_render_not_loaded():
 
 def test_katex_assets_same_version():
     """CSS 与 JS 必须指向同一 KaTeX 版本，混版会出难以定位的排版错位。"""
-    versions = {u.split("/katex@")[1].split("/")[0] for u in (KATEX_CSS, KATEX_JS)}
+    versions = {
+        u.split("/katex@")[1].split("/")[0]
+        for u in (KATEX_CSS, KATEX_JS, KATEX_MHCHEM_JS)
+    }
     assert len(versions) == 1, f"KaTeX 资源版本不一致: {versions}"
+
+
+def test_mhchem_contrib_is_the_katex_extension():
+    """回归：\\ce 属于 contrib/mhchem，不是 auto-render，也不是别的包。"""
+    assert "/contrib/mhchem.min.js" in KATEX_MHCHEM_JS
+    assert "auto-render" not in KATEX_MHCHEM_JS
+    assert "katex@" in KATEX_MHCHEM_JS
+    assert KATEX_MHCHEM_JS in build_head()
 
 
 def test_katex_bootstrap_is_valid_js_shape():

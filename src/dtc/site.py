@@ -121,11 +121,18 @@ def site_head(
 def site_tail(asset_base: str, highlight_theme: str | None) -> str:
     """站点模式的 </body> 前脚本：全是 <script src>，没有内联脚本正文。
 
-    defer 脚本按文档顺序执行，所以 katex/highlight 本体一定先于 bootstrap.js；
-    bootstrap.js 里挂 DOMContentLoaded 监听，此时尚未触发，顺序是安全的。
+    defer 脚本按文档顺序执行，所以 katex 本体、mhchem 扩展、highlight 本体
+    一定先于 bootstrap.js；bootstrap.js 里挂 DOMContentLoaded 监听，此时
+    尚未触发，顺序是安全的。
     """
     p = _prefix(asset_base)
-    parts = [f'<script src="{p}katex.min.js" defer></script>\n']
+    parts = [
+        f'<script src="{p}katex.min.js" defer></script>\n',
+        # mhchem 是 KaTeX 的 contrib 扩展，必须在 katex.min.js 之后、bootstrap.js
+        # 之前加载：它靠 UMD 读全局 katex 注册 \ce / \pu 宏，顺序反了化学式
+        # 会退化成红字原文。defer 脚本按文档顺序执行，DOMContentLoaded 尚未触发。
+        f'<script src="{p}mhchem.min.js" defer></script>\n',
+    ]
     if highlight_theme is not None:
         parts.append(f'<script src="{p}highlight.min.js" defer></script>\n')
     parts.append(f'<script src="{p}{_BOOTSTRAP_FILE}" defer></script>\n')

@@ -80,8 +80,8 @@ def test_all_frontend_assets_are_local(site_project: Path):
     assert _build().exit_code == 0
     a = _outside(site_project) / ASSET_DIRNAME
     for name in ("dtc.css", "bootstrap.js", "mermaid-bootstrap.mjs",
-                 "katex.min.css", "katex.min.js", "highlight.min.js",
-                 "mermaid.esm.min.mjs"):
+                 "katex.min.css", "katex.min.js", "mhchem.min.js",
+                 "highlight.min.js", "mermaid.esm.min.mjs"):
         assert (a / name).is_file(), name
     assert (a / "themes" / "github-dark.min.css").is_file()
     assert len(list((a / "fonts").glob("*.woff2"))) > 0
@@ -156,6 +156,22 @@ def test_nested_page_uses_relative_asset_base(site_project: Path):
     # 相对路径必须真的能解析到资源文件
     for rel in re.findall(r'(?:href|src)="((?:\.\./)*_dtc/[^"]+)"', nested):
         assert (_outside(site_project) / "notes" / rel).resolve().exists(), rel
+
+
+def test_mhchem_is_local_and_loaded_between_katex_and_bootstrap(site_project: Path):
+    """\\ce / \\pu 靠 contrib/mhchem.min.js 注册；本地文件 + 正确 defer 顺序。"""
+    assert _build().exit_code == 0
+    root = _outside(site_project)
+    assert (root / ASSET_DIRNAME / "mhchem.min.js").is_file()
+    assert "unpkg.com" not in (root / "a.html").read_text(encoding="utf-8")
+    text = (root / "a.html").read_text(encoding="utf-8")
+    assert '<script src="_dtc/katex.min.js" defer></script>' in text
+    assert '<script src="_dtc/mhchem.min.js" defer></script>' in text
+    assert text.index('src="_dtc/katex.min.js"') < text.index('src="_dtc/mhchem.min.js"')
+    assert text.index('src="_dtc/mhchem.min.js"') < text.index('src="_dtc/bootstrap.js"')
+    # 子目录页面的相对引用也要能解析到真实文件
+    nested = (root / "notes" / "c.html").read_text(encoding="utf-8")
+    assert '<script src="../_dtc/mhchem.min.js" defer></script>' in nested
 
 
 def test_bootstrap_script_is_local_and_matches_inline_logic(site_project: Path):
@@ -375,7 +391,7 @@ def test_site_head_and_tail_have_no_inline_code():
     assert "<style>" not in head and "<script>" not in head
     assert head.count("<link") == 5
     assert '<link rel="stylesheet" href="https://e/x.css">' in head
-    assert tail.count("<script") == 4
+    assert tail.count("<script") == 5  # katex / mhchem / highlight / bootstrap / mermaid ESM
     assert all("src=" in line for line in tail.splitlines())
 
 

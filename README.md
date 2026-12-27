@@ -153,7 +153,7 @@ dist/                       # 服务器根目录
 │   └── b.html
 └── _dtc/                   # 站点运行所需的全部资源
     ├── dtc.css             # 自带的 Callout / 代码块基线 / Mermaid 宿主样式
-    ├── katex.min.css · katex.min.js · fonts/
+    ├── katex.min.css · katex.min.js · mhchem.min.js · fonts/
     ├── mermaid.esm.min.mjs · chunks/mermaid.esm.min/*.mjs  # ESM 入口 + 103 个分片
     ├── highlight.min.js · themes/<主题>.min.css
     ├── bootstrap.js · mermaid-bootstrap.mjs
@@ -161,7 +161,7 @@ dist/                       # 服务器根目录
 ```
 
 - **JS/CSS 不再内联**：页面里只有 `<link>` 与 `<script src>`，指向 `_dtc/` 下的文件；资源相对当前页面解析（子目录里的页面用 `../_dtc/`），服务器被挂到子路径下也不会坏。
-- **前端依赖全部落地**：KaTeX（含字体）、Mermaid、highlight.js 与全部高亮主题随包分发，构建时拷进 `_dtc/`。构建期不联网，产物也不含任何 CDN 地址。Mermaid 的 ESM 入口靠 `./chunks/mermaid.esm.min/*.mjs` 懒加载各类图，这 103 个分片必须一并存在——只拷入口的话浏览器会拿到 404 回退的 `index.html`，按 `text/html` 拦下整个模块，表现为「Mermaid 全部 not found」。
+- **前端依赖全部落地**：KaTeX（含字体与 mhchem 化学式扩展）、Mermaid、highlight.js 与全部高亮主题随包分发，构建时拷进 `_dtc/`。构建期不联网，产物也不含任何 CDN 地址。Mermaid 的 ESM 入口靠 `./chunks/mermaid.esm.min/*.mjs` 懒加载各类图，这 103 个分片必须一并存在——只拷入口的话浏览器会拿到 404 回退的 `index.html`，按 `text/html` 拦下整个模块，表现为「Mermaid 全部 not found」。
 - **`index.html` 是目录树索引**：不带任何 CSS/JS 的裸 HTML，`<ul>/<li>/<a>` 由浏览器默认排版，列出本次构建产出的全部页面（含子目录），点开即可跳转。资源目录 `_dtc/` 不混进内容树里。空输入时不建目录、也不写索引，沿用「nothing to convert」的既有承诺。
 - **`styles` 的变化**：本地 CSS 拷成 `_dtc/user-*.css` 再引用，URL 仍是外链；顺序排在内置样式之后，照样能覆盖变量。
 - **只生成内容，不开设服务器**：不监听端口、不起后台进程，也没有运行时代码。用任意静态文件服务器把根目录指向 `output` 即可。
@@ -277,10 +277,14 @@ E:\diary\
 | GFM | 表格、任务列表、脚注、删除线 |
 | Obsidian Callout | `> [!note]` 提示块，渲染成 Obsidian 同构的 `.callout`，CSS 随包内联 |
 | Mermaid | ` ```mermaid ` 代码块转成 `<div class="mermaid">`，由前端 mermaid.js 画图 |
-| KaTeX | `$...$` / `$$...$$` 标记为 `.math`，由前端 katex.js 逐节点排版 |
+| KaTeX | `$...$` / `$$...$$` 标记为 `.math`，由前端 katex.js 逐节点排版；附带 mhchem 扩展，支持 `\ce{H2O}`、`\pu{123 kJ//mol}` 等化学式命令 |
 | 代码高亮 | 带语种的代码块交给浏览器端 highlight.js 着色 |
 
 产物**总是带上** KaTeX / Mermaid / highlight.js 的资源与引导脚本：批量模式引用 `_dtc/` 下的本地文件，临时模式与库调用仍内联 + CDN，保证「存成 `.html` 双击即渲染」。
+
+`\ce` 不在 KaTeX 本体里，属于 `contrib/mhchem`：页面按「katex.min.js → mhchem.min.js → bootstrap.js」的顺序加载，扩展靠 UMD 读全局 `katex` 注册宏，之后引导脚本才拿 `katex.render()` 渲染 `.math` 节点。顺序反了或缺一个文件，`\ce` 会变成一段红色原文（引导脚本用 `throwOnError:false`，不报错也不抛异常）。两种模式都补齐了这一环。
+
+> 顺带一个排查要点：KaTeX 渲染成功后，MathML 的 `<annotation>` 里仍保留原 TeX 源码，所以页面文本里能搜到 `\ce{H2O}` 不代表没生效；真正的判据是它有没有被染成 `#cc0000` 红字。
 
 ## 健康检查：`dtc diagnose`
 
@@ -417,7 +421,7 @@ src/dtc/
 ├── site.py         # 静态站点目录：本地资源、外链 head/tail、目录树索引
 ├── links.py        # [[...]] wiki 链接的改写与按构建树解析
 ├── template.py     # 模板层：MiniJinja 环境、页面上下文、Markdown 预处理
-├── vendor/         # 随包分发的前端库（KaTeX / Mermaid / highlight.js / 主题 / 字体）
+├── vendor/         # 随包分发的前端库（KaTeX + mhchem / Mermaid / highlight.js / 主题 / 字体）
 ├── core.py         # mistune 封装，纯函数，不认识 CLI 也不认识配置
 └── plugins/        # 自研扩展：callout / mermaid / math 及各自家 CSS
 tests/              # 与模块同构，另有一条"测试不得污染仓库"的哨兵用例

@@ -39,6 +39,11 @@ KATEX_CSS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.css"
 #: <span class="math"> 里 $ 早已被剥掉，扫描必然零命中——公式一个都不渲染，
 #: 且 throwOnError 之下连报错都没有。详见 katex_bootstrap() 的注释。
 KATEX_JS = f"{_CDN}/katex@{KATEX_VERSION}/dist/katex.min.js"
+#: mhchem 扩展：化学式 ``\ce`` / ``\pu`` 等命令不在 KaTeX 本体里，属于
+#: contrib。必须在 katex.min.js **之后**加载：UMD 包装读全局 window.katex
+#: 调 __defineMacro/__defineFunction 注册宏，反了会拿不到 katex。
+#: 缺它时 throwOnError:false 会把 \ce 原样渲染成一段红字，不报错、不抛异常。
+KATEX_MHCHEM_JS = f"{_CDN}/katex@{KATEX_VERSION}/dist/contrib/mhchem.min.js"
 MERMAID_ESM = f"{_CDN}/mermaid@{MERMAID_VERSION}/dist/mermaid.esm.min.mjs"
 
 #: Obsidian Callout 的样式表。与 plugins/callout.py 同目录，随包分发。
@@ -121,10 +126,15 @@ def normalize_highlight_theme(theme: str) -> str:
 
 
 def katex_head() -> str:
-    """KaTeX 的样式表 + 本体。顺序不能变：CSS 先于脚本。"""
+    """KaTeX 的样式表 + 本体 + mhchem 扩展。
+
+    顺序不能变：CSS 先于脚本，本体先于扩展。三个都是 defer，浏览器按
+    文档顺序执行，所以 bootstrap 跑起来时 ``\\ce`` 已经注册好了。
+    """
     return (
         f'<link rel="stylesheet" href="{KATEX_CSS}">\n'
         f'<script src="{KATEX_JS}" defer></script>\n'
+        f'<script src="{KATEX_MHCHEM_JS}" defer></script>\n'
     )
 
 
